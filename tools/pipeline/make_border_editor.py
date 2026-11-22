@@ -199,7 +199,7 @@ TPL = r"""<!DOCTYPE html>
   <label><input type="checkbox" id="lFill" checked>疆域填充<input type="range" id="aFill" min="0" max="100" value="100"><span class="pc" id="pFill">100</span></label>
   <label><input type="checkbox" id="lCity" checked>城邑<input type="range" id="aCity" min="0" max="100" value="100"><span class="pc" id="pCity">100</span></label>
   <label><input type="checkbox" id="lFace">面（平面划分）</label>
-  <label title="关：只按你画的边界线切面（河流只是阻挡，不会把地块劈开）；开：河流海岸湖泽也参与切面（旧行为）"><input type="checkbox" id="lSliceWater">水系切面（旧行为）</label>
+  <label title="开（默认）：河流/海岸/湖泽参与切面——它们既能给开口链封口，也会把穿过地块的河切成两半；关：只按边界线切（注意：端点落在河上的开口链会闭不上）"><input type="checkbox" id="lSliceWater" checked>水系切面</label>
   <label><input type="checkbox" id="lName" checked>城名</label>
 </div>
 
@@ -257,7 +257,9 @@ const S = {
   scale:0.15, tx:0, ty:0, drag:null, box:null, cursor:null,
   draft:null, drawTarget:null,
   riverAnchor:null, riverHover:null, strict:false, layersOpen:false,
-  sliceByWater:false   // false = 只按边界线切面（河不会把地块劈开）
+  // 水系参与切面：默认开。现在的边界线大多是"端点落在河上"的开口链，
+  // 靠河把口子封上；关掉的话这些链闭不成面（实测 21 个认领只剩 7 个落点）。
+  sliceByWater:true
 };
 
 // ---- 使用习惯：图层开关 / 透明度 / 严格闭环 / 图层面板是否展开，记在本机 ----
@@ -2027,8 +2029,18 @@ async function pushSave(){
       seed: r.seed || (r.ring && ringRep(r.ring)),
       id: r.id || '', name: r.name || '', color: r.color || '',
       terrain: r.terrain || 'plain',
-      nation: r.nation || '', faction: r.faction || '', note: r.note || ''
-    })).filter(c => c.seed);
+      nation: r.nation || '', faction: r.faction || '', note: r.note || '',
+      ring: r.ring || null, holes: r.holes || [], area: Math.round(r.area || 0)
+    })).filter(c => c.seed || c.ring);
+    // 保底：没被映射成地块的老认领（只有种子点）原样留在文件里，
+    // 免得一次"按面重算"就把数据从存档里抹掉
+    for (const c of claims){
+      if (Array.isArray(c.ring) && c.ring.length >= 4) continue;
+      const dup = outClaims.some(x =>
+        (c.id && x.id === c.id) ||
+        (c.seed && x.seed && Math.hypot(x.seed[0] - c.seed[0], x.seed[1] - c.seed[1]) < 1));
+      if (!dup) outClaims.push(Object.assign({}, c));
+    }
     const body = JSON.stringify({version:2, canvas:[W,H], edges, claims: outClaims});   // nations 单独存 nations.json
     try{
       await fetch('/api/nations/save', {method:'POST', headers:{'Content-Type':'application/json'},
@@ -2107,6 +2119,7 @@ function rebuildRealms(){
   const byFace = new Map();          // 一个面只留一条，后写的覆盖前面的
   const byId = new Map(FACES.map(f => [f.id, f]));
   for (const c of claims){
+    if (Array.isArray(c.ring) && c.ring.length >= 4) continue;   // 有几何的下面直接还原
     // 优先用认领时记下的面 id；面重算过（id 变了）再退回按种子点定位
     let f = c.face ? byId.get(c.face) : null;
     // 存的 id 必须真的包含这个种子点，否则说明编号过期，按种子点重定位并回写
@@ -2187,7 +2200,29 @@ function rebuildRealms(){
                nation: v.claim.nation || '', faction: v.claim.faction || '',
                ring: v.ring, area: v.area, holes: v.holes, seed: v.seed, edges: [], _claim: v.claim });
   }
+  // 有几何的 claim 直接还原，不再依赖"按面重算"——这样面怎么变都不会丢地块
+  const hasGeom = c => Array.isArray(c.ring) && c.ring.length >= 4;
+  for (const c of claims){
+    if (!hasGeom(c)) continue;
+    if (out.some(r => r.id === c.id)) continue;
+    const cid = c.id || ('p' + String(out.length + 1).padStart(4, '0'));
+    out.push({ id: cid, name: c.name || '', note: c.note || '',
+               color: c.color || parcelColor(cid), terrain: c.terrain || 'plain',
+               nation: c.nation || '', faction: c.faction || '',
+               ring: c.ring, holes: c.holes || [], area: c.area || polyArea(c.ring),
+               seed: c.seed || null, edges: [], _claim: c });
+  }
   realms = out;
+
+  // 一次性迁移：老存档只有种子点，没有几何。用旧规则（水系切面）还原出来之后，
+  // 立刻把 ring/holes 写回存档，之后就不再依赖重算。
+  if (S._migrateSlice !== undefined && realms.length){
+    const want = S._migrateSlice;
+    S._migrateSlice = undefined;
+    scheduleSave();
+    toast('已把 ' + realms.length + ' 个地块的几何写进存档');
+    if (want !== S.sliceByWater){ S.sliceByWater = want; scheduleFaces(0); }
+  }
 }
 
 let _faceTimer = null;
@@ -2471,9 +2506,14 @@ window.__BORDER_EDITOR__ = {
         if (!claims.length && Array.isArray(b.realms)){
           // v1 → v2：每个多边形取一个内部点当种子
           claims = b.realms.map(r => ({
-            seed: representative(r.ring || []),
+            seed: ringRep(r.ring || []),
             nation: r.nation || '', faction: r.faction || '', note: r.note || ''
           })).filter(c => c.seed && c.seed.length === 2);
+        }
+        // 老存档只有种子点：先用旧规则（水系切面）还原一次，再把几何写进存档
+        if (claims.length && claims.some(c => !(Array.isArray(c.ring) && c.ring.length >= 4))){
+          S._migrateSlice = S.sliceByWater;
+          S.sliceByWater = true;
         }
         realms = b.realms || [];
         const nR = repairRealmIds();

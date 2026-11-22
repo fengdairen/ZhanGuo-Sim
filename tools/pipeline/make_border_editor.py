@@ -2113,7 +2113,7 @@ function dumpLog(){
 }
 
 /* ================= 面（平面划分） ================= */
-let FACES = null, selFace = null;
+let FACES = null, selFace = null, FACES_WATER = null;
 // 用 claims 的种子点找回面，重建 realms（渲染与面板沿用原来的代码）
 function rebuildRealms(){
   if (!facesReady || !FACES) return;
@@ -2215,6 +2215,11 @@ function rebuildRealms(){
   }
   realms = out;
 
+  // 线一改，地块的染色区要跟着变：用地块种子在「只按边界线」与「水系全参与」两套面里
+  // 各找一次，取面积最接近当前地块的那个；面积跳太多就不贴（防止并进一大块）
+  const refit = refitParcels();
+  if (refit) scheduleSave();
+
   // 一次性迁移：老存档只有种子点，没有几何。用旧规则（水系切面）还原出来之后，
   // 立刻把 ring/holes 写回存档，之后就不再依赖重算。
   if (S._migrateSlice !== undefined && realms.length){
@@ -2227,6 +2232,44 @@ function rebuildRealms(){
 }
 
 let _faceTimer = null;
+function faceSig(f){ return f.ring ? (f.ring.length + ':' + f.ring[0][0].toFixed(1) + ',' + f.ring[0][1].toFixed(1)) : ''; }
+function refitParcels(){
+  if (!window.Geom || !FACES) return 0;
+  const findIn = (faces, x, y) => {
+    if (!faces) return null;
+    for (const f of faces){
+      if (f.outer) continue;
+      if (window.Geom.pointInRing(x, y, f.ring)) return f;
+    }
+    return null;
+  };
+  const used = new Set();
+  let changed = 0;
+  for (const r of realms){
+    if (r.edges && r.edges.length) continue;          // 由线围出来的，走 syncRealmsForEdge
+    if (!r.seed) continue;
+    const cands = [findIn(FACES, r.seed[0], r.seed[1]), findIn(FACES_WATER, r.seed[0], r.seed[1])]
+      .filter(Boolean);
+    let best = null, bestScore = Infinity;
+    for (const f of cands){
+      const k = faceSig(f);
+      if (used.has(k)) continue;
+      const ratio = f.area / Math.max(1, r.area || 1);
+      if (ratio < 0.5 || ratio > 1.8) continue;       // 面积跳太多：不是这块
+      const score = Math.abs(Math.log(ratio));
+      if (score < bestScore){ bestScore = score; best = f; }
+    }
+    if (!best) continue;
+    used.add(faceSig(best));
+    if (Math.abs((best.area || 0) - (r.area || 0)) > 1){
+      r.ring = best.ring; r.holes = best.holes || []; r.area = best.area;
+      r.seed = ringRep(r.ring);
+      changed++;
+    }
+  }
+  return changed;
+}
+
 function scheduleFaces(delay){
   clearTimeout(_faceTimer);
   _faceTimer = setTimeout(computeFaces, delay == null ? 140 : delay);
@@ -2250,6 +2293,16 @@ function computeFaces(){
                                          center: window.Geom.representative(f) }));
       FACES.sort((a2, b2) => b2.area - a2.area);
       FACES.forEach((f, i) => f.id = 'F' + (i + 1));
+      // 另一套"水系全参与"的面：只用来给已有地块重新贴合边界（地块当初就是这么切出来的）
+      if (S.sliceByWater){
+        FACES_WATER = FACES;
+      }else{
+        try{
+          const rw = window.Geom.build(edges.map(e => e.pts).concat(water), { minArea: 300 });
+          FACES_WATER = rw.faces.map(f => ({ ring: f.ring, area: f.area, outer: !!f.outer,
+                                             holes: f.holes || [] }));
+        }catch(_){ FACES_WATER = null; }
+      }
       facesReady = true;
       rebuildRealms();
       const nInner = FACES.filter(f => !f.outer).length;

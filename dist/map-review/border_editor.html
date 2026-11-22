@@ -1868,6 +1868,7 @@ async function pushSave(){
     // 地块只存种子点，几何由面推导
     const outClaims = realms.map(r => ({
       seed: r.seed || (r.ring && ringRep(r.ring)),
+      id: r.id || '', name: r.name || '', color: r.color || '',
       nation: r.nation || '', faction: r.faction || '', note: r.note || ''
     })).filter(c => c.seed);
     const body = JSON.stringify({version:2, canvas:[W,H], edges, claims: outClaims});   // nations 单独存 nations.json
@@ -2001,7 +2002,10 @@ function rebuildRealms(){
 
   const out = [];
   for (const [fid, v] of byFace){
-    out.push({ id: 'q' + (out.length + 1), name: '', note: v.claim.note || '',
+    // 编号/名称/配色跟随 claim 落盘；老数据没有就现编一个，保证不丢
+    const cid = v.claim.id || ('p' + String(out.length + 1).padStart(4, '0'));
+    out.push({ id: cid, name: v.claim.name || '', note: v.claim.note || '',
+               color: v.claim.color || parcelColor(cid),
                nation: v.claim.nation || '', faction: v.claim.faction || '',
                ring: v.ring, area: v.area, holes: v.holes, seed: v.seed, edges: [], _claim: v.claim });
   }
@@ -2213,7 +2217,7 @@ window.__BORDER_EDITOR__ = {
   setVector(V){ S.V = V; bgKey = ''; _junctionCache.clear(); },
   setEdges(list){ edges = list; },
     repairEdgeIds, nextEdgeId, repairRealmIds, nextRealmId, resolveClash, inPatch, patchPath,
-  createParcelFromFace, deleteSelection, setMode, parcelColor,
+    createParcelFromFace, deleteSelection, setMode, parcelColor, pushSave, rebuildRealms,
   computeFaces, faceAt, get FACES(){ return FACES; },
   snap(){ hist.push(JSON.stringify({edges, realms})); fut.length = 0; }
 };

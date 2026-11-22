@@ -547,6 +547,22 @@ check(!!api.S.draft.end, '终点应吸附到河上');
   check(api.S.selRealm === r.id, '点地块没有选中：' + api.S.selRealm);
 }
 
+// ---- 23) 命名/编号要落盘（刷新不丢） ----
+{
+  let captured = null;
+  const origFetch = sandbox.fetch;
+  sandbox.fetch = (url, opt) => {
+    if (String(url).includes('/api/borders/save')) captured = JSON.parse(opt.body);
+    return Promise.reject(new Error('no server'));
+  };
+  await api.pushSave();
+  if (!captured) await api.pushSave();
+  sandbox.fetch = origFetch;
+  const c = captured && captured.claims && captured.claims.find(x => x.name === '临淄郡');
+  check(!!c, '保存时没有带上地块名称');
+  check(/^p\d{4}$/.test(c.id || ''), '保存时没有带上地块编号：' + (c && c.id));
+}
+
 console.log('PASS  国界绘制器：补全/闭环/内外判定/悬空报错/归属应用/拖点重算/沿河取段');
   process.exit(0);
 })().catch(e => { console.error('FAIL: ' + e.message); process.exit(1); });

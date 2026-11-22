@@ -563,6 +563,24 @@ check(!!api.S.draft.end, '终点应吸附到河上');
   check(/^p\d{4}$/.test(c.id || ''), '保存时没有带上地块编号：' + (c && c.id));
 }
 
+// ---- 24) 图层习惯记在本机（reload 后还在） ----
+{
+  const store = {};
+  sandbox.localStorage.getItem = k => (k in store ? store[k] : null);
+  sandbox.localStorage.setItem = (k, v) => { store[k] = String(v); };
+  api.S.alpha.sea = 0.3;
+  api.S.layers.city = 0;
+  api.S.strict = true;
+  api.savePrefs();
+  check(!!store['bordereditor.prefs.v1'], '偏好没有写进 localStorage');
+  api.S.alpha.sea = 1; api.S.layers.city = 1; api.S.strict = false;
+  api.loadPrefs();
+  check(Math.abs(api.S.alpha.sea - 0.3) < 1e-6, '透明度没有被恢复：' + api.S.alpha.sea);
+  check(api.S.layers.city === 0, '图层开关没有被恢复：' + api.S.layers.city);
+  check(api.S.strict === true, '严格闭环没有被恢复');
+  api.S.alpha.sea = 1; api.S.layers.city = 1; api.S.strict = false;
+}
+
 console.log('PASS  国界绘制器：补全/闭环/内外判定/悬空报错/归属应用/拖点重算/沿河取段');
   process.exit(0);
 })().catch(e => { console.error('FAIL: ' + e.message); process.exit(1); });

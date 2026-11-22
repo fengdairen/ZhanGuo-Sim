@@ -255,8 +255,34 @@ const S = {
   V:{sea:[],rivers:[],lakes:[],coasts:[]},
   scale:0.15, tx:0, ty:0, drag:null, box:null, cursor:null,
   draft:null, drawTarget:null,
-  riverAnchor:null, riverHover:null, strict:false
+  riverAnchor:null, riverHover:null, strict:false, layersOpen:false
 };
+
+// ---- 使用习惯：图层开关 / 透明度 / 严格闭环 / 图层面板是否展开，记在本机 ----
+const PREF_KEY = 'bordereditor.prefs.v1';
+function loadPrefs(){
+  try{
+    const raw = (typeof localStorage !== 'undefined') && localStorage.getItem(PREF_KEY);
+    if (!raw) return;
+    const p = JSON.parse(raw);
+    if (p.layers) for (const k in p.layers) if (k in S.layers) S.layers[k] = p.layers[k] ? 1 : 0;
+    if (p.alpha) for (const k in p.alpha) if (k in S.alpha){
+      const v = +p.alpha[k];
+      if (isFinite(v)) S.alpha[k] = Math.max(0, Math.min(1, v));
+    }
+    if (typeof p.strict === 'boolean') S.strict = p.strict;
+    if (typeof p.layersOpen === 'boolean') S.layersOpen = p.layersOpen;
+  }catch(_){}
+}
+function savePrefs(){
+  try{
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(PREF_KEY, JSON.stringify({
+      layers: S.layers, alpha: S.alpha, strict: !!S.strict, layersOpen: !!S.layersOpen
+    }));
+  }catch(_){}
+}
+loadPrefs();
 
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
@@ -2211,7 +2237,11 @@ function fillClaimNation(){
       esc(n.state ? (n.name + '·' + n.state) : n.name) + '</option>').join('');
 }
 $('bFit').onclick = fit;
-$('bLayers').onclick = () => $('layers').classList.toggle('on');
+$('bLayers').onclick = () => {
+  const on = $('layers').classList.toggle('on');
+  S.layersOpen = $('layers').classList.contains('on');
+  savePrefs();
+};
 if ($('bMore')) $('bMore').onclick = () => $('more').classList.toggle('on');
 $('bUndo').onclick = undo;
 $('bRedo').onclick = redo;
@@ -2219,9 +2249,13 @@ if ($('bStrict')){
   $('bStrict').checked = !!S.strict;
   $('bStrict').onchange = () => {
     S.strict = $('bStrict').checked;
+    savePrefs();
     toast('严格闭环：' + (S.strict ? '开（不用水系找路补全）' : '关（缺口感按水系自动补全）'));
   };
 }
+// 图层面板展开状态也记住
+if (S.layersOpen) $('layers').classList.add('on');
+$('bMore').onclick = () => $('more').classList.toggle('on');
 $('bSave').onclick = pushSave;
 $('bLog').onclick = () => {
   const b = $('logBox');
@@ -2253,6 +2287,7 @@ for (const [id,key] of Object.entries(LM)){
   el.onchange = () => {
     S.layers[key] = el.checked;
     bgKey = '';
+    savePrefs();
     if (key === 'face' && el.checked && !FACES) computeFaces();
     draw();
   };
@@ -2273,6 +2308,7 @@ for (const [id, key] of Object.entries(AMAP)){
     S.alpha[key] = (+el.value) / 100;
     if (pct) pct.textContent = el.value;
     bgKey = '';          // 背景层透明度变了，缓存要重画
+    savePrefs();
     scheduleDraw();
   };
 }
@@ -2296,7 +2332,8 @@ window.__BORDER_EDITOR__ = {
   setVector(V){ S.V = V; bgKey = ''; _junctionCache.clear(); },
   setEdges(list){ edges = list; },
     repairEdgeIds, nextEdgeId, repairRealmIds, nextRealmId, resolveClash, inPatch, patchPath,
-    createParcelFromFace, deleteSelection, setMode, parcelColor, pushSave, rebuildRealms,
+      createParcelFromFace, deleteSelection, setMode, parcelColor, pushSave, rebuildRealms,
+  loadPrefs, savePrefs,
   computeFaces, faceAt, get FACES(){ return FACES; },
   snap(){ hist.push(JSON.stringify({edges, realms})); fut.length = 0; }
 };

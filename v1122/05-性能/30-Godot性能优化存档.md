@@ -52,6 +52,8 @@
 
 ### T2 屏幕恒定线宽 = 顶点沿 UV 位移
 
+> 片段省略了 `uniform/varying` 声明，完整可编译版见 `MapBorderMesh.cs:22-29`。
+
 ```glsl
 uniform float zoom = 1.0;
 void vertex() { VERTEX += UV * (1.0 / zoom - 1.0); }   // UV 里存的是"屏幕像素偏移"
@@ -96,6 +98,8 @@ void fragment() {
 - **带走**：P 社方案里国界变成 1 个全屏 quad，draw call 仍是 1——**"1 次"这个约束不变，实现方式变**。
 
 ### T5 1040 个城邑 = 1 个 MultiMesh + custom data
+
+> 片段省略了 `uniform/varying` 声明，完整版见 `MapCityLayer.cs:13-46`。
 
 ```glsl
 void vertex() {

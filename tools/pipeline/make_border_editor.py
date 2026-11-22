@@ -1798,8 +1798,8 @@ function renderRealmBox(){
     if (!r){ S.selRealm = null; return renderRealmBox(); }
     box.innerHTML =
       '<div class="fld"><span>编号</span><span class="tag">' + r.id + '</span></div>' +
-      '<div class="fld"><span>名称</span><input id="rName" value="' + esc(r.name||'') + '" placeholder="专名：临淄"></div>' +
-      '<div class="fld"><span>类别</span><input id="rKind" list="kindList" value="' + esc(r.kind||'') + '" placeholder="都 / 邑 / 地"></div>' +
+      '<div class="fld"><span>前缀</span><input id="rName" value="' + esc(r.name||'') + '" placeholder="例：临淄"></div>' +
+      '<div class="fld"><span>后缀</span><input id="rKind" list="kindList" value="' + esc(r.kind||'') + '" placeholder="例：都 / 邑 / 地"></div>' +
       '<datalist id="kindList">' + NAME_KINDS.map(k => '<option value="' + k + '">').join('') + '</datalist>' +
       '<div class="fld"><span>地形</span><select id="rTerrain">' +
         ['plain','mountain','river','lake'].map(t =>

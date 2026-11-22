@@ -635,6 +635,34 @@ check(!!api.S.draft.end, '终点应吸附到河上');
   check(api.realms[0].terrain === 'mountain', '重做后地形丢了：' + api.realms[0].terrain);
 }
 
+// ---- 27) 双名法：专名 + 类别（临淄·都 / 夜·邑 / 淮北·地） ----
+{
+  check(api.splitPlaceName('夜邑').name === '夜' && api.splitPlaceName('夜邑').kind === '邑', '「夜邑」拆分不对');
+  check(api.splitPlaceName('临淄都').name === '临淄', '「临淄都」专名不对');
+  check(api.splitPlaceName('淮北地').kind === '地', '「淮北地」类别不对');
+  check(api.splitPlaceName('高密').kind === '', '「高密」不该被拆');
+  check(api.placeName({ name:'临淄', kind:'都' }) === '临淄都', 'placeName 拼接不对');
+
+  api.realms.length = 0;
+  api.createParcelFromFace({ ring: [[0,0],[100,0],[100,100],[0,100],[0,0]], holes: [] });
+  const r = api.realms[0];
+  els['rName'].oninput({ target: { value: '夜' } });
+  els['rKind'].oninput({ target: { value: '邑' } });
+  check(api.placeName(r) === '夜邑', '两栏命名没生效：' + api.placeName(r));
+
+  let cap = null;
+  const of = sandbox.fetch;
+  sandbox.fetch = (u, o) => {
+    if (String(u).includes('/api/borders/save')) cap = JSON.parse(o.body);
+    return Promise.reject(new Error('no server'));
+  };
+  await api.pushSave();
+  if (!cap) await api.pushSave();
+  sandbox.fetch = of;
+  const c = cap && cap.claims.find(x => x.id === r.id);
+  check(c && c.name === '夜' && c.kind === '邑', '存盘没带专名/类别：' + JSON.stringify(c));
+}
+
 console.log('PASS  国界绘制器：补全/闭环/内外判定/悬空报错/归属应用/拖点重算/沿河取段');
   process.exit(0);
 })().catch(e => { console.error('FAIL: ' + e.message); process.exit(1); });

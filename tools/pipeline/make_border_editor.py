@@ -1603,7 +1603,21 @@ function mixHex(a, b, k){
   const A = hex2rgb(a), B = hex2rgb(b);
   return rgb2hex(A[0]*(1-k)+B[0]*k, A[1]*(1-k)+B[1]*k, A[2]*(1-k)+B[2]*k);
 }
-// 地形影响填色：山地压成岩褐，河道/湖泊用水色（不看归属）
+// 双名法：专名 + 类别（临淄·都 / 夜·邑 / 淮北·地）。老数据只有整名，加载时拆一次
+const NAME_KINDS = ['都','邑','地','城','山','部','关','津'];
+function splitPlaceName(full){
+  const s = (full || '').trim();
+  if (!s || s === '未命名') return { name:'', kind:'' };
+  const last = s.slice(-1);
+  if (s.length > 1 && NAME_KINDS.indexOf(last) >= 0) return { name: s.slice(0, -1), kind: last };
+  return { name: s, kind: '' };
+}
+function placeName(r){ return ((r && r.name) || '') + ((r && r.kind) || ''); }
+// claim → {name, kind}：带 kind 字段的按原样，老数据（只有整名）拆一次
+function nameFields(c){
+  if (c && typeof c.kind === 'string') return { name: c.name || '', kind: c.kind };
+  return splitPlaceName(c && c.name);
+}
 function terrainBase(base, terrain){
   if (terrain === 'lake') return '#8ec3d8';
   if (terrain === 'river') return '#7fb6cc';
@@ -1784,7 +1798,9 @@ function renderRealmBox(){
     if (!r){ S.selRealm = null; return renderRealmBox(); }
     box.innerHTML =
       '<div class="fld"><span>编号</span><span class="tag">' + r.id + '</span></div>' +
-      '<div class="fld"><span>名称</span><input id="rName" value="' + esc(r.name||'') + '" placeholder="例：临淄郡"></div>' +
+      '<div class="fld"><span>名称</span><input id="rName" value="' + esc(r.name||'') + '" placeholder="专名：临淄"></div>' +
+      '<div class="fld"><span>类别</span><input id="rKind" list="kindList" value="' + esc(r.kind||'') + '" placeholder="都 / 邑 / 地"></div>' +
+      '<datalist id="kindList">' + NAME_KINDS.map(k => '<option value="' + k + '">').join('') + '</datalist>' +
       '<div class="fld"><span>地形</span><select id="rTerrain">' +
         ['plain','mountain','river','lake'].map(t =>
           '<option value="' + t + '"' + ((r.terrain||'plain') === t ? ' selected' : '') + '>' +
@@ -1800,6 +1816,7 @@ function renderRealmBox(){
       '<div class="fld"><span>城邑</span><span id="rCount" class="tag">—</span></div>' +
       '<div class="fld"><span></span><button id="bApply">应用归属</button><button id="bDelRealm">删除地块</button></div>';
     $('rName').oninput = e => { r.name = e.target.value; scheduleSave(); renderList(); };
+    $('rKind').oninput = e => { r.kind = e.target.value.trim(); scheduleSave(); renderList(); };
     $('rTerrain').onchange = e => { setTerrain(r, e.target.value); };
     $('rNote').oninput = e => { r.note = e.target.value; scheduleSave(); renderList(); };
     $('rNation').onchange = e => {
@@ -1855,7 +1872,7 @@ function renderList(){
     const label = nat ? (nat.state ? (nat.name + '·' + nat.state) : nat.name) : '未定';
     return '<div class="erow" data-id="' + r.id + '">' +
       '<span class="tag">' + r.id + '</span> ' +
-      '<b>' + esc(r.name || '未命名') + '</b> <span class="tag">' + label + '</span> ' +
+      '<b>' + esc(placeName(r) || '未命名') + '</b> <span class="tag">' + label + '</span> ' +
       (r.terrain && r.terrain !== 'plain' ? '<span class="tag">' + (TERRAIN_NAME[r.terrain] || '') + '</span> ' : '') +
       (r.note ? esc(r.note) : '') +
       ' <span class="tag">' + Math.round(r.area || 0).toLocaleString() + ' px²</span>' +
@@ -1905,7 +1922,7 @@ function doBuildRealm(){
       if (absorbed0.length) realms = realms.filter(x => !absorbed0.includes(x.id));
       snap();
       const id = nextRealmId();
-      realms.push({ id, name:'', note:'', nation:'', faction:'', edges:[e.id], ring, holes:holes0, area,
+      realms.push({ id, name:'', kind:'', note:'', nation:'', faction:'', edges:[e.id], ring, holes:holes0, area,
                     color: parcelColor(id) });
       S.selRealm = id;
       toast('闭合边界线已转为地块：' + Math.round(area).toLocaleString() + ' px²' +
@@ -1923,7 +1940,7 @@ function doBuildRealm(){
   if (absorbed.length) realms = realms.filter(x => !absorbed.includes(x.id));
   snap();
   const id = nextRealmId();
-  const realm = { id, name:'', nation:'', edges:r.used, ring:r.ring, holes, area:r.area,
+  const realm = { id, name:'', kind:'', nation:'', edges:r.used, ring:r.ring, holes, area:r.area,
                   color: parcelColor(id) };
   realms.push(realm);
   S.selRealm = id;
@@ -1948,7 +1965,7 @@ function createParcelFromFace(f){
   if (area < 300){ toast('这块太小（' + Math.round(area) + ' px²）'); return; }
   snap();
   const id = nextRealmId();
-  const realm = { id, name:'', note:'', nation:'', faction:'',
+  const realm = { id, name:'', kind:'', note:'', nation:'', faction:'',
                   edges:[...S.selEdge], ring, holes:(f.holes || []).slice(), area,
                   color: parcelColor(id) };
   realms.push(realm);
@@ -2027,7 +2044,7 @@ async function pushSave(){
     // 地块只存种子点，几何由面推导
     const outClaims = realms.map(r => ({
       seed: r.seed || (r.ring && ringRep(r.ring)),
-      id: r.id || '', name: r.name || '', color: r.color || '',
+      id: r.id || '', name: r.name || '', kind: r.kind || '', color: r.color || '',
       terrain: r.terrain || 'plain',
       nation: r.nation || '', faction: r.faction || '', note: r.note || '',
       ring: r.ring || null, holes: r.holes || [], area: Math.round(r.area || 0)
@@ -2195,7 +2212,8 @@ function rebuildRealms(){
   for (const [fid, v] of byFace){
     // 编号/名称/配色跟随 claim 落盘；老数据没有就现编一个，保证不丢
     const cid = v.claim.id || ('p' + String(out.length + 1).padStart(4, '0'));
-    out.push({ id: cid, name: v.claim.name || '', note: v.claim.note || '',
+    const nm = nameFields(v.claim);
+    out.push({ id: cid, name: nm.name, kind: nm.kind, note: v.claim.note || '',
                color: v.claim.color || parcelColor(cid),
                terrain: v.claim.terrain || 'plain',
                nation: v.claim.nation || '', faction: v.claim.faction || '',
@@ -2207,7 +2225,8 @@ function rebuildRealms(){
     if (!hasGeom(c)) continue;
     if (out.some(r => r.id === c.id)) continue;
     const cid = c.id || ('p' + String(out.length + 1).padStart(4, '0'));
-    out.push({ id: cid, name: c.name || '', note: c.note || '',
+    const nm2 = nameFields(c);
+    out.push({ id: cid, name: nm2.name, kind: nm2.kind, note: c.note || '',
                color: c.color || parcelColor(cid), terrain: c.terrain || 'plain',
                nation: c.nation || '', faction: c.faction || '',
                ring: c.ring, holes: c.holes || [], area: c.area || polyArea(c.ring),
@@ -2509,6 +2528,7 @@ window.__BORDER_EDITOR__ = {
     repairEdgeIds, nextEdgeId, repairRealmIds, nextRealmId, resolveClash, inPatch, patchPath,
       createParcelFromFace, deleteSelection, setMode, parcelColor, pushSave, rebuildRealms,
   loadPrefs, savePrefs, setTerrain, terrainBase, TERRAIN_NAME,
+  splitPlaceName, placeName, nameFields,
   computeFaces, faceAt, get FACES(){ return FACES; },
   snap,
 };

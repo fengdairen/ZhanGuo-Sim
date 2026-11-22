@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """生成国界绘制器 dist/map-review/border_editor.html。
 
 思路与河流描迹器一致：画边界线（吸附到海岸/河流/湖泊/其他边界线），
@@ -105,9 +105,15 @@ TPL = r"""<!DOCTYPE html>
   #bar{top:12px;left:88px;right:348px;padding:8px 10px;display:flex;align-items:center;
     gap:8px;z-index:6;flex-wrap:wrap}
   #bar .sp{flex:1}
-  #layers{top:58px;left:88px;width:190px;padding:8px 10px;display:none;z-index:8;font-size:12.5px}
+  #layers{top:58px;left:88px;width:238px;padding:8px 10px;display:none;z-index:8;font-size:12.5px}
   #layers.on{display:block}
-  #layers label{display:block;margin:5px 0;cursor:pointer}
+  #more{top:56px;right:12px;width:112px;padding:6px;display:none;z-index:9}
+  #more.on{display:block}
+  #more button{width:100%;margin:3px 0;padding:7px 0}
+  #layers label{display:flex;align-items:center;gap:6px;margin:5px 0;cursor:pointer}
+  #layers label input[type=checkbox]{margin:0;flex:none}
+  #layers label input[type=range]{flex:1;min-width:0;height:14px;accent-color:#7a5a2a}
+  #layers .pc{width:26px;text-align:right;color:#8a7350;font-size:11px;flex:none}
   #side{top:12px;right:12px;width:326px;bottom:52px;overflow:auto;padding:0 0 10px;z-index:6}
   #side h2{font-size:12px;letter-spacing:2px;color:#8a7350;font-weight:400;
     margin:0;padding:10px 14px 6px;border-bottom:1px solid var(--line)}
@@ -167,43 +173,42 @@ TPL = r"""<!DOCTYPE html>
   <span class="sp"></span>
   <button id="bUndo" title="Ctrl+Z">撤销</button>
   <button id="bRedo">重做</button>
-  <button id="bRealm" disabled>生成疆域</button>
   <label style="display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap"
-         title="开：只用选中的边界线闭合，缺口 >2px 直接报错；关：允许沿水系自动找路补全">
+         title="开：只用选中的边界线闭合，缺口 ≤24 世界 px 用直线接上；关：允许沿水系自动找路补全">
     <input type="checkbox" id="bStrict">严格闭环
   </label>
-  <span id="claimBar" style="display:none;align-items:center;gap:6px">
-    <select id="claimNation" title="填给哪个国家"></select>
-    <input id="claimFaction" placeholder="地方（可空）" style="width:110px">
-  </span>
-  <button id="bLog" title="查看/导出操作日志">日志</button>
-  <button id="bNuke" title="清空全部边界线、地块与城邑归属">清空</button>
-  <button id="bNations">国家…</button>
   <button id="bSave">存盘</button>
+  <button id="bMore" title="更多：日志 / 国家 / 清空">⋯</button>
+</div>
+
+<div id="more" class="panel">
+  <button id="bLog" title="查看/导出操作日志">日志</button>
+  <button id="bNations" title="国号、政权名与配色">国家…</button>
+  <button id="bNuke" title="清空全部边界线、地块与城邑归属（不可撤销）">清空全部</button>
 </div>
 
 <div id="layers" class="panel">
-  <label><input type="checkbox" id="lSea" checked>海面</label>
-  <label><input type="checkbox" id="lLake" checked>湖泽</label>
-  <label><input type="checkbox" id="lCoast" checked>海岸线</label>
-  <label><input type="checkbox" id="lRiver" checked>河网</label>
-  <label><input type="checkbox" id="lMount" checked>山地纹理</label>
-<label><input type="checkbox" id="lSat" checked>卫星底图</label>
+  <label><input type="checkbox" id="lSat" checked>卫星底图<input type="range" id="aSat" min="0" max="100" value="85"><span class="pc" id="pSat">85</span></label>
+  <label><input type="checkbox" id="lSea" checked>海面<input type="range" id="aSea" min="0" max="100" value="100"><span class="pc" id="pSea">100</span></label>
+  <label><input type="checkbox" id="lLake" checked>湖泽<input type="range" id="aLake" min="0" max="100" value="100"><span class="pc" id="pLake">100</span></label>
+  <label><input type="checkbox" id="lCoast" checked>海岸线<input type="range" id="aCoast" min="0" max="100" value="100"><span class="pc" id="pCoast">100</span></label>
+  <label><input type="checkbox" id="lRiver" checked>河网<input type="range" id="aRiver" min="0" max="100" value="100"><span class="pc" id="pRiver">100</span></label>
+  <label><input type="checkbox" id="lMount" checked>山地纹理<input type="range" id="aMount" min="0" max="100" value="100"><span class="pc" id="pMount">100</span></label>
   <label><input type="checkbox" id="lRegion" checked>部族</label>
-  <label><input type="checkbox" id="lEdge" checked>边界线</label>
-  <label><input type="checkbox" id="lFill" checked>疆域填充</label>
+  <label><input type="checkbox" id="lEdge" checked>边界线<input type="range" id="aEdge" min="0" max="100" value="100"><span class="pc" id="pEdge">100</span></label>
+  <label><input type="checkbox" id="lFill" checked>疆域填充<input type="range" id="aFill" min="0" max="100" value="100"><span class="pc" id="pFill">100</span></label>
+  <label><input type="checkbox" id="lCity" checked>城邑<input type="range" id="aCity" min="0" max="100" value="100"><span class="pc" id="pCity">100</span></label>
   <label><input type="checkbox" id="lFace">面（平面划分）</label>
-  <label><input type="checkbox" id="lCity" checked>城邑</label>
   <label><input type="checkbox" id="lName" checked>城名</label>
 </div>
 
 <div id="side" class="panel">
   <h2>边界线</h2>
-  <div id="edgeBox"><div class="hint">用「画边界」画线。每条线的两端必须落在<b>海岸线 / 河流 / 湖泊 / 其他边界线</b>上。</div></div>
-  <h2>疆域</h2>
-  <div id="realmBox"><div class="hint">选中若干边界线后点「生成疆域」，系统会用周围水系自动补全缺口。</div></div>
-  <h2>疆域清单</h2>
-  <div id="listBox"><div class="hint">还没有疆域。</div></div>
+  <div id="edgeBox"><div class="hint">「画边界」逐点画；「沿水系」直接点河/海岸取一段。每条线的两端必须落在<b>海岸线 / 河流 / 湖泊 / 其他边界线</b>上。</div></div>
+  <h2>地块</h2>
+  <div id="realmBox"><div class="hint">选中若干边界线后点「生成地块」（或按 <b>5</b>）；也可以直接点一个已闭合的面。开「严格闭环」就不用算法自己找路。</div></div>
+  <h2>地块清单</h2>
+  <div id="listBox"><div class="hint">还没有地块。</div></div>
 </div>
 
 <div id="mgr"><div id="mgrBox">
@@ -246,6 +251,7 @@ for (const k in DATA.owner) owner[k] = { n: DATA.owner[k], f: '' };
 const S = {
   mode:'sel', selEdge:new Set(), selRealm:null,
   layers:{sea:1,lake:1,mount:1,coast:1,river:1,edge:1,fill:1,city:1,region:1,name:1,face:0,sat:1},
+  alpha:{sat:0.85,sea:1,lake:1,coast:1,river:1,mount:1,edge:1,fill:1,city:1},
   V:{sea:[],rivers:[],lakes:[],coasts:[]},
   scale:0.15, tx:0, ty:0, drag:null, box:null, cursor:null,
   draft:null, drawTarget:null,
@@ -820,13 +826,13 @@ if (typeof Image !== 'undefined'){
 }
 function drawSatellite(g){
   if (!SAT.complete || !SAT.naturalWidth) return;
-  g.save(); g.globalAlpha = 0.88;
+  g.save(); g.globalAlpha = S.alpha.sat;
   g.drawImage(SAT, 0, 0, W, H);
   g.restore();
 }
 function drawMountains(g){
   if (!MOUNT.complete || !MOUNT.naturalWidth) return;
-  g.save(); g.globalAlpha = 0.9;
+  g.save(); g.globalAlpha = 0.9 * S.alpha.mount;
   g.drawImage(MOUNT, 0, 0, W, H);
   g.restore();
 }
@@ -834,7 +840,8 @@ function drawMountains(g){
 let bgCanvas = null, bgKey = '';
 function bgState(){ return [S.scale,S.tx,S.ty,vw,vh,
   S.layers.sea?1:0,S.layers.lake?1:0,S.layers.coast?1:0,S.layers.river?1:0,S.layers.mount?1:0,
-  S.layers.sat?1:0].join('|'); }
+  S.layers.sat?1:0,
+  S.alpha.sat,S.alpha.sea,S.alpha.lake,S.alpha.coast,S.alpha.river,S.alpha.mount].join('|'); }
 function drawBg(){
   const key = bgState();
   if (bgCanvas && key === bgKey){ ctx.setTransform(dpr,0,0,dpr,0,0);
@@ -847,6 +854,7 @@ function drawBg(){
   g.setTransform(dpr*S.scale,0,0,dpr*S.scale,dpr*S.tx,dpr*S.ty);
   if (S.layers.sat) drawSatellite(g);
   if (S.layers.sea){
+    g.globalAlpha = S.alpha.sea;
     // 海面要挖掉闭合海岸线圈出来的小岛，否则海水会盖住岛（岛上没有陆地色）
     const sp = new Path2D();
     for (const f of S.V.sea){ const fp = pathOf(f); sp.addPath(fp); }
@@ -856,22 +864,26 @@ function drawBg(){
     }
     g.fillStyle = COL.sea;
     g.fill(sp, 'evenodd');
+    g.globalAlpha = 1;
   }
-  if (S.layers.lake){ g.strokeStyle = COL.lakeEdge; g.lineWidth = 2.2/S.scale; g.fillStyle = COL.lake;
+  if (S.layers.lake){ g.globalAlpha = S.alpha.lake; g.strokeStyle = COL.lakeEdge; g.lineWidth = 2.2/S.scale; g.fillStyle = COL.lake;
     for (const l of S.V.lakes){
       const bb = bboxOf(l.pts); if (!inView(bb[0],bb[1],bb[2],bb[3], 40/S.scale)) continue;
-      const p = pathOf(l.pts); p.closePath(); g.fill(p); g.stroke(p); } }
-  if (S.layers.coast){ g.strokeStyle = COL.coast; g.lineWidth = Math.max(1,4/S.scale); g.lineCap='round';
+      const p = pathOf(l.pts); p.closePath(); g.fill(p); g.stroke(p); }
+    g.globalAlpha = 1; }
+  if (S.layers.coast){ g.globalAlpha = S.alpha.coast; g.strokeStyle = COL.coast; g.lineWidth = Math.max(1,4/S.scale); g.lineCap='round';
     for (const c of S.V.coasts){
       const bb = bboxOf(c.pts); if (!inView(bb[0],bb[1],bb[2],bb[3], 40/S.scale)) continue;
-      const p = pathOf(c.pts); if (c.closed) p.closePath(); g.stroke(p); } }
+      const p = pathOf(c.pts); if (c.closed) p.closePath(); g.stroke(p); }
+    g.globalAlpha = 1; }
   if (S.layers.mount) drawMountains(g);
-  if (S.layers.river){ g.strokeStyle = COL.river; g.lineJoin='round';
+  if (S.layers.river){ g.globalAlpha = S.alpha.river; g.strokeStyle = COL.river; g.lineJoin='round';
     for (const e of S.V.rivers){
       const bb = bboxOf(e, 1); if (!inView(bb[0],bb[1],bb[2],bb[3], 40/S.scale)) continue;
       const p = new Path2D(); p.moveTo(e[1],e[2]);
       for (let i=3;i<e.length;i+=2) p.lineTo(e[i],e[i+1]);
-      g.lineWidth = Math.max(1.2/S.scale, e[0]); g.stroke(p); } }
+      g.lineWidth = Math.max(1.2/S.scale, e[0]); g.stroke(p); }
+    g.globalAlpha = 1; }
   ctx.setTransform(dpr,0,0,dpr,0,0); ctx.drawImage(bgCanvas,0,0,vw,vh);
 }
 
@@ -921,6 +933,7 @@ function draw(){
 
   // 疆域填充
   if (S.layers.fill){
+    ctx.globalAlpha = S.alpha.fill;
     ctx.setTransform(dpr*S.scale,0,0,dpr*S.scale,dpr*S.tx,dpr*S.ty);
     // 按面积从大到小画：小地块后画，永远压在大地块上面
     const drawList = realms.slice().sort((x, y) => (y.area || 0) - (x.area || 0));
@@ -939,6 +952,7 @@ function draw(){
       ctx.lineWidth = (sameNation ? 4.5 : 2.5) / S.scale;
       ctx.stroke(p);
     }
+    ctx.globalAlpha = 1;
   }
 
   // 面
@@ -974,6 +988,7 @@ function draw(){
   // 边界线
   ctx.setTransform(dpr,0,0,dpr,0,0);
   if (S.layers.edge){
+    ctx.globalAlpha = S.alpha.edge;
     for (const e of edges){
       const sel = S.selEdge.has(e.id);
       ctx.beginPath();
@@ -998,6 +1013,7 @@ function draw(){
         ctx.fillStyle = at.ok ? '#3f8f6a' : '#b0503c'; ctx.fill();
       }
     }
+    ctx.globalAlpha = 1;
   }
 
   // 沿河取段：高亮悬停的河道 + 已落脚点 + 待取段预览
@@ -1088,6 +1104,7 @@ function draw(){
 
   // 城邑
   if (S.layers.city){
+    ctx.globalAlpha = S.alpha.city;
     const showName = S.layers.name && S.scale > 0.32;
     ctx.font = '11px "Songti SC","SimSun",serif'; ctx.textBaseline='middle';
     for (const c of cities){
@@ -1103,6 +1120,7 @@ function draw(){
         ctx.fillStyle = 'rgba(60,45,30,.9)'; ctx.fillText(c.name, sx+5, sy+1);
       }
     }
+    ctx.globalAlpha = 1;
   }
 
   if (S.box){
@@ -1371,7 +1389,7 @@ cv.addEventListener('pointerdown', e => {
     S.selEdge = new Set(rp.edges || []);
     S.selRealm = rp.id;
     renderSel(); renderList(); draw();
-  computeFaces(); return;
+    return;
   }
   // shift+框选：在现有选择上追加，不清空
   const addBox = e.shiftKey;
@@ -1483,7 +1501,16 @@ window.addEventListener('keydown', e => {
   const MODE_KEYS = { '1':'sel', '2':'draw', '3':'river', '4':'loop', '5':'parcel' };
   if (!e.ctrlKey && !e.metaKey && !e.altKey && MODE_KEYS[e.key]){ e.preventDefault(); setMode(MODE_KEYS[e.key]); return; }
   if (e.key === 'Escape'){ S.draft = null; S.riverAnchor = null; S.selEdge = new Set(); S.selRealm = null; renderSel(); draw(); }
-  if (e.key === 'Enter' && S.draft){ S.mode === 'loop' ? commitLoop() : commitDraft(); }
+  if (e.key === 'Enter'){
+    if (S.draft){ S.mode === 'loop' ? commitLoop() : commitDraft(); return; }
+    // 没有草稿时：取消当前选择（选中了边界线或地块）
+    if (S.selEdge.size || S.selRealm){
+      e.preventDefault();
+      S.selEdge = new Set(); S.selRealm = null;
+      renderSel(); renderList(); draw();
+      return;
+    }
+  }
   if (e.key === 'Delete' || e.key === 'Backspace'){
     if (S.draft){
       e.preventDefault();
@@ -1647,9 +1674,8 @@ function renderSel(){
   const box = $('edgeBox');
   const ids = [...S.selEdge];
   $('sSel').textContent = ids.length;
-  $('bRealm').disabled = ids.length < 1;
   if (!ids.length){
-    box.innerHTML = '<div class="hint">用「画边界」画线。每条线的两端必须落在<b>海岸线 / 河流 / 湖泊 / 其他边界线</b>上。<br>画完可框选多条线，再点「生成疆域」。</div>';
+    box.innerHTML = '<div class="hint">「画边界」逐点画；「沿水系」直接点河/海岸取一段。<br>画完框选多条线，按 <b>5</b> 生成地块。</div>';
     renderRealmBox();
     return;
   }
@@ -1685,6 +1711,7 @@ function renderRealmBox(){
     if (!r){ S.selRealm = null; return renderRealmBox(); }
     box.innerHTML =
       '<div class="fld"><span>编号</span><span class="tag">' + r.id + '</span></div>' +
+      '<div class="fld"><span>名称</span><input id="rName" value="' + esc(r.name||'') + '" placeholder="例：临淄郡"></div>' +
       '<div class="fld"><span>备注</span><input id="rNote" value="' + esc(r.note||'') + '" placeholder="写点只有你看得懂的说明"></div>' +
       '<div class="fld"><span>国家</span><input id="rNation" list="natList" placeholder="选或直接输入国名"' +
         ' value="' + esc((nations.find(n => n.id === r.nation) || {}).name || '') + '"></div>' +
@@ -1693,7 +1720,8 @@ function renderRealmBox(){
       '<div class="fld"><span>地方</span><input id="rFaction" value="' + esc(r.faction||'') + '" placeholder="留空 = 中央直辖"></div>' +
       '<div class="fld"><span>面积</span><span class="tag">' + Math.round(r.area||0).toLocaleString() + ' px²</span></div>' +
       '<div class="fld"><span>城邑</span><span id="rCount" class="tag">—</span></div>' +
-      '<div class="fld"><span></span><button id="bApply">应用归属</button><button id="bDelRealm">删除疆域</button></div>';
+      '<div class="fld"><span></span><button id="bApply">应用归属</button><button id="bDelRealm">删除地块</button></div>';
+    $('rName').oninput = e => { r.name = e.target.value; scheduleSave(); renderList(); };
     $('rNote').oninput = e => { r.note = e.target.value; scheduleSave(); renderList(); };
     $('rNation').onchange = e => {
       const txt = (e.target.value || '').trim();
@@ -1729,8 +1757,8 @@ function renderRealmBox(){
     fillRealmCount(r);
     return;
   }
-  if (!ids.length){ box.innerHTML = '<div class="hint">选中若干边界线后点「生成疆域」，系统会用周围水系自动补全缺口。</div>'; return; }
-  box.innerHTML = '<div class="hint">已选 <b>' + ids.length + '</b> 条边界线。点顶部「生成疆域」自动补全缺口。</div>';
+  if (!ids.length){ box.innerHTML = '<div class="hint">选中若干边界线后按 <b>5</b>（生成地块），系统会用周围水系补全缺口；开「严格闭环」则只认你画的边。</div>'; return; }
+  box.innerHTML = '<div class="hint">已选 <b>' + ids.length + '</b> 条边界线。按 <b>5</b> 生成地块。</div>';
 }
 function fillRealmCount(r){
   const el = $('rCount'); if (!el || !r.ring) return;
@@ -1747,9 +1775,10 @@ function renderList(){
     const nat = nations.find(n => n.id === r.nation);
     const label = nat ? (nat.state ? (nat.name + '·' + nat.state) : nat.name) : '未定';
     return '<div class="erow" data-id="' + r.id + '">' +
-      '<span class="tag">' + r.id + '</span> <span class="tag">' + label + '</span> ' +
+      '<span class="tag">' + r.id + '</span> ' +
+      '<b>' + esc(r.name || '未命名') + '</b> <span class="tag">' + label + '</span> ' +
       (r.note ? esc(r.note) : '') +
-      ' <span class="tag">' + (r.edges ? r.edges.length : 0) + ' 段</span>' +
+      ' <span class="tag">' + Math.round(r.area || 0).toLocaleString() + ' px²</span>' +
       '<span class="x">✕</span></div>';
   }).join('');
   if ($('bClearClaims')) $('bClearClaims').onclick = () => {
@@ -2172,15 +2201,16 @@ document.querySelectorAll('#rail .mode').forEach(b => {
 });
 function fillClaimNation(){
   const sel = $('claimNation');
+  if (!sel) return;                      // 填色工具已退役
   sel.innerHTML = '<option value="">— 选国家 —</option>' +
     nations.map(n => '<option value="' + n.id + '">' +
       esc(n.state ? (n.name + '·' + n.state) : n.name) + '</option>').join('');
 }
 $('bFit').onclick = fit;
 $('bLayers').onclick = () => $('layers').classList.toggle('on');
+if ($('bMore')) $('bMore').onclick = () => $('more').classList.toggle('on');
 $('bUndo').onclick = undo;
 $('bRedo').onclick = redo;
-$('bRealm').onclick = doBuildRealm;
 if ($('bStrict')){
   $('bStrict').checked = !!S.strict;
   $('bStrict').onchange = () => {
@@ -2221,6 +2251,25 @@ for (const [id,key] of Object.entries(LM)){
     bgKey = '';
     if (key === 'face' && el.checked && !FACES) computeFaces();
     draw();
+  };
+}
+
+// 图层透明度：aXxx 滑块 ↔ S.alpha[xxx]
+const AMAP = {aSat:'sat',aSea:'sea',aLake:'lake',aCoast:'coast',aRiver:'river',aMount:'mount',aEdge:'edge',aFill:'fill',aCity:'city'};
+for (const [id, key] of Object.entries(AMAP)){
+  const el = $(id); if (!el) continue;
+  const pct = $('p' + id.slice(1));
+  const sync = () => {
+    const v = Math.round((S.alpha[key] == null ? 1 : S.alpha[key]) * 100);
+    el.value = v;
+    if (pct) pct.textContent = v;
+  };
+  sync();
+  el.oninput = () => {
+    S.alpha[key] = (+el.value) / 100;
+    if (pct) pct.textContent = el.value;
+    bgKey = '';          // 背景层透明度变了，缓存要重画
+    scheduleDraw();
   };
 }
 $('q').addEventListener('keydown', e => {

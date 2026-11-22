@@ -504,6 +504,49 @@ check(!!api.S.draft.end, '终点应吸附到河上');
   check(api.realms[0].id !== api.realms[1].id, '两块地编号重复');
 }
 
+// ---- 21) Enter 取消选择；图层透明度滑块 ----
+{
+  const key2 = k => listeners.win.keydown({
+    key:k, ctrlKey:false, metaKey:false, altKey:false,
+    target:{ tagName:'DIV' }, preventDefault(){}
+  });
+  api.setEdges([{ id:'y1', pts:[[0,0],[10,0]], ends:[] }]);
+  api.S.selEdge = new Set(['y1']);
+  api.S.selRealm = 'p0001';
+  key2('Enter');
+  check(api.S.selEdge.size === 0 && api.S.selRealm === null, 'Enter 没有取消选择');
+
+  check(api.S.alpha && typeof api.S.alpha.sat === 'number', 'S.alpha 没有初始化');
+  const slider = els['aRiver'];
+  check(!!slider && typeof slider.oninput === 'function', '河网透明度滑块没有接线');
+  slider.value = '40';
+  slider.oninput();
+  check(Math.abs(api.S.alpha.river - 0.4) < 1e-6, '滑块没有改到 S.alpha：' + api.S.alpha.river);
+  check(String(els['pRiver'].textContent) === '40', '百分比读数没更新：' + els['pRiver'].textContent);
+  api.S.alpha.river = 1;
+}
+
+// ---- 22) 地块命名 + 点选地块 ----
+{
+  api.setEdges([]);
+  api.realms.length = 0;
+  api.S.selRealm = null;
+  api.createParcelFromFace({ ring: [[0,0],[100,0],[100,100],[0,100],[0,0]], holes: [] });
+  const r = api.realms[0];
+  check(!!els['rName'] && typeof els['rName'].oninput === 'function', '名称输入框没有接线');
+  els['rName'].oninput({ target: { value: '临淄郡' } });
+  check(r.name === '临淄郡', '名称没有写进地块：' + r.name);
+
+  // 点地块内部应当选中它（以前这里会顺手触发一次面的重算，看着像没反应）
+  api.S.mode = 'sel';
+  api.S.selRealm = null;
+  api.center(50, 50, 1);
+  const [sx, sy] = api.w2s(50, 50);
+  listeners.cv.pointerdown({ button:0, pointerId:1, shiftKey:false, code:'', key:'',
+                             clientX:sx, clientY:sy, preventDefault(){} });
+  check(api.S.selRealm === r.id, '点地块没有选中：' + api.S.selRealm);
+}
+
 console.log('PASS  国界绘制器：补全/闭环/内外判定/悬空报错/归属应用/拖点重算/沿河取段');
   process.exit(0);
 })().catch(e => { console.error('FAIL: ' + e.message); process.exit(1); });

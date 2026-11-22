@@ -670,8 +670,15 @@ function updateView(){
   VIEW.x1 = (vw - S.tx) / S.scale;
   VIEW.y1 = (vh - S.ty) / S.scale;
 }
+// 帧内合并：pointermove 只登记、一帧画一次；高回报率鼠标不再一帧画几十次
+let _rafId = 0;
+function scheduleDraw(){
+  if (_rafId) return;
+  _rafId = requestAnimationFrame(() => { _rafId = 0; draw(); });
+}
 function draw(){
   S.draws = (S.draws||0)+1;
+  const _t0 = (typeof performance !== 'undefined' ? performance.now() : 0);
   updateView();
   drawBg();
 
@@ -831,6 +838,7 @@ function draw(){
     ctx.fillStyle = 'rgba(45,93,128,.12)'; ctx.fillRect(x,y,w,h);
     ctx.strokeStyle = 'rgba(45,93,128,.85)'; ctx.lineWidth = 1; ctx.strokeRect(x,y,w,h);
   }
+  S.drawMs = (typeof performance !== 'undefined' ? performance.now() : 0) - _t0;
   updateStatus();
 }
 
@@ -907,14 +915,27 @@ function patchPath(r){
 }
 // 带洞的面：离屏先填外环，再用 destination-out 擦掉洞。
 // 不用 evenodd —— 洞一旦重叠/共边，奇偶翻转会把洞填实，同一块地出现两种深浅。
+// 2026-11-22 性能：离屏只按"面的设备像素包围盒"开窗口。
+// 原实现每个面一次全屏 clearRect + 全屏 drawImage，289 面 = 289 次全屏合成/帧；
+// 地块贴满整张图，改成包围盒后总像素量约等于 1 张画布，而不是 N 张。
 let _pcv = null, _pct = null;
 function fillPatch(r, style){
-  const w = cv.width, h = cv.height;
+  const bb = bboxOf(r.ring);
+  const s = S.scale;
+  let x0 = Math.floor((bb[0]*s + S.tx) * dpr) - 4;   // 外扩 4 设备 px，覆盖描边/抗锯齿
+  let y0 = Math.floor((bb[1]*s + S.ty) * dpr) - 4;
+  let x1 = Math.ceil ((bb[2]*s + S.tx) * dpr) + 4;
+  let y1 = Math.ceil ((bb[3]*s + S.ty) * dpr) + 4;
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0);
+  x1 = Math.min(cv.width, x1); y1 = Math.min(cv.height, y1);
+  const w = x1 - x0, h = y1 - y0;
+  if (w <= 0 || h <= 0) return;                       // 整块在视口外
   if (!_pcv){ _pcv = document.createElement('canvas'); _pct = _pcv.getContext('2d'); }
-  if (_pcv.width !== w || _pcv.height !== h){ _pcv.width = w; _pcv.height = h; }
+  if (_pcv.width  < w) _pcv.width  = w;               // 只增不减，避免反复重分配
+  if (_pcv.height < h) _pcv.height = h;
   _pct.setTransform(1,0,0,1,0,0);
   _pct.clearRect(0, 0, w, h);
-  _pct.setTransform(dpr*S.scale,0,0,dpr*S.scale,dpr*S.tx,dpr*S.ty);
+  _pct.setTransform(dpr*s, 0, 0, dpr*s, dpr*S.tx - x0, dpr*S.ty - y0);
   _pct.fillStyle = style;
   const op = pathOf(r.ring); op.closePath();
   _pct.fill(op);
@@ -929,8 +950,8 @@ function fillPatch(r, style){
     _pct.globalCompositeOperation = 'source-over';
   }
   ctx.setTransform(1,0,0,1,0,0);
-  ctx.drawImage(_pcv, 0, 0);
-  ctx.setTransform(dpr*S.scale,0,0,dpr*S.scale,dpr*S.tx,dpr*S.ty);
+  ctx.drawImage(_pcv, 0, 0, w, h, x0, y0, w, h);
+  ctx.setTransform(dpr*s,0,0,dpr*s,dpr*S.tx,dpr*S.ty);
 }
 
 function inPatch(wx, wy, r){
@@ -1090,17 +1111,17 @@ cv.addEventListener('pointermove', e => {
   const [wx,wy] = s2w(mx,my);
   S.cursor = [mx,my];
   if (S.drag && S.drag.type === 'pan'){
-    S.tx = S.drag.tx + (mx - S.drag.mx); S.ty = S.drag.ty + (my - S.drag.my); draw(); return;
+    S.tx = S.drag.tx + (mx - S.drag.mx); S.ty = S.drag.ty + (my - S.drag.my); scheduleDraw(); return;
   }
   if (S.mode === 'loop'){
     if (S.draft) S.draft.cursor = [wx, wy];
-    draw(); return;
+    scheduleDraw(); return;
   }
   if (S.mode === 'draw'){
     const t = snapTarget(wx, wy, 16);
     S.drawTarget = t;
     if (S.draft){ S.draft.cursor = t ? [t.x, t.y] : [wx, wy]; }
-    draw(); return;
+    scheduleDraw(); return;
   }
   if (S.drag && S.drag.type === 'vertex'){
     const e = S.drag.edge;
@@ -1114,9 +1135,9 @@ cv.addEventListener('pointermove', e => {
       e.pts[S.drag.idx] = [Math.round(wx*10)/10, Math.round(wy*10)/10];
     }
     S.drag.moved = true;
-    draw(); return;
+    scheduleDraw(); return;
   }
-  if (S.box){ S.box.x1 = mx; S.box.y1 = my; draw(); }
+  if (S.box){ S.box.x1 = mx; S.box.y1 = my; scheduleDraw(); }
 });
 
 cv.addEventListener('pointerup', () => {
@@ -1746,7 +1767,8 @@ function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').rep
 function updateStatus(){
   $('sEdge').textContent = edges.length;
   $('sRealm').textContent = realms.length;
-  $('sZoom').textContent = Math.round(S.scale*100) + '%';
+  $('sZoom').textContent = Math.round(S.scale*100) + '%' +
+    (S.drawMs ? (' · ' + S.drawMs.toFixed(1) + 'ms') : '');
   $('sSave').textContent = lastSave ? ('已存盘 ' + lastSave) : '未存盘';
 }
 

@@ -609,7 +609,10 @@ check(!!api.S.draft.end, '终点应吸附到河上');
   check(r.terrain === 'mountain', 'W 快捷键没有生效');
   listeners.win.keydown({ key:'e', ctrlKey:false, metaKey:false, altKey:false,
                           target:{ tagName:'DIV' }, preventDefault(){} });
-  check(r.terrain === 'lake', 'E 快捷键没有生效');
+  check(r.terrain === 'river', 'E 快捷键没有切成河道');
+  listeners.win.keydown({ key:'r', ctrlKey:false, metaKey:false, altKey:false,
+                          target:{ tagName:'DIV' }, preventDefault(){} });
+  check(r.terrain === 'lake', 'R 快捷键没有切成湖泊');
 }
 
 console.log('PASS  国界绘制器：补全/闭环/内外判定/悬空报错/归属应用/拖点重算/沿河取段');

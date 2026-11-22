@@ -1527,9 +1527,9 @@ window.addEventListener('keydown', e => {
   // 工具快捷键：1 选择 / 2 画边界 / 3 沿水系 / 4 闭环 / 5 生成地块
   const MODE_KEYS = { '1':'sel', '2':'draw', '3':'river', '4':'loop', '5':'parcel' };
   if (!e.ctrlKey && !e.metaKey && !e.altKey && MODE_KEYS[e.key]){ e.preventDefault(); setMode(MODE_KEYS[e.key]); return; }
-  // 地形快捷键：Q 普通 / W 山地 / E 湖泊（选中地块时）
+  // 地形快捷键：Q 普通 / W 山地 / E 河道 / R 湖泊（选中地块时）
   if (S.selRealm && !e.ctrlKey && !e.metaKey && !e.altKey){
-    const T = { q:'plain', w:'mountain', e:'lake' }[String(e.key).toLowerCase()];
+    const T = { q:'plain', w:'mountain', e:'river', r:'lake' }[String(e.key).toLowerCase()];
     const rr = T && realms.find(x => x.id === S.selRealm);
     if (rr){ e.preventDefault(); setTerrain(rr, T); return; }
   }
@@ -1579,8 +1579,10 @@ function deleteSelection(){
 }
 
 /* ================= 草稿 ================= */
-// 地块地形：普通 / 山地 / 湖泊（先只作为属性与观感，后续给通行、税基、战斗用）
-const TERRAIN_NAME = { plain:'普通', mountain:'山地', lake:'湖泊' };
+// 地块地形：普通 / 山地 / 河道 / 湖泊
+// 河道与湖泊同属"水域"，后续按可通船处理；它们的块由水系数据自动切分（见 docs），
+// 这里保留手工标定的能力，方便先把河道附近的陆地标成"河道"做试验。
+const TERRAIN_NAME = { plain:'普通', mountain:'山地', river:'河道', lake:'湖泊' };
 function hex2rgb(h){
   const m = /^#?([0-9a-f]{6})$/i.exec(h || '');
   if (!m) return [128, 128, 128];
@@ -1595,9 +1597,10 @@ function mixHex(a, b, k){
   const A = hex2rgb(a), B = hex2rgb(b);
   return rgb2hex(A[0]*(1-k)+B[0]*k, A[1]*(1-k)+B[1]*k, A[2]*(1-k)+B[2]*k);
 }
-// 地形影响填色：山地压成岩褐，湖泊直接用水色（不管归谁）
+// 地形影响填色：山地压成岩褐，河道/湖泊用水色（不看归属）
 function terrainBase(base, terrain){
   if (terrain === 'lake') return '#8ec3d8';
+  if (terrain === 'river') return '#7fb6cc';
   if (terrain === 'mountain') return mixHex(base, '#7d6a52', 0.5);
   return base;
 }
@@ -1777,7 +1780,7 @@ function renderRealmBox(){
       '<div class="fld"><span>编号</span><span class="tag">' + r.id + '</span></div>' +
       '<div class="fld"><span>名称</span><input id="rName" value="' + esc(r.name||'') + '" placeholder="例：临淄郡"></div>' +
       '<div class="fld"><span>地形</span><select id="rTerrain">' +
-        ['plain','mountain','lake'].map(t =>
+        ['plain','mountain','river','lake'].map(t =>
           '<option value="' + t + '"' + ((r.terrain||'plain') === t ? ' selected' : '') + '>' +
           TERRAIN_NAME[t] + '</option>').join('') +
       '</select></div>' +

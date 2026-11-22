@@ -480,21 +480,79 @@ function riverSlice(a, b){
   return pts.length >= 2 ? pts : null;
 }
 
-// 生成一条"沿河"边界线；src 记下取自哪条河、哪两处，河道数据变了可以重取
+// 顶点锚点：保证端点正好落在某个河采样点上
+function vertexAnchor(ri, i){
+  const pts = riverPts(ri);
+  if (pts.length < 2) return null;
+  if (i >= pts.length - 1) return { ri, seg: pts.length - 2, t: 1, pt: pts[pts.length - 1] };
+  return { ri, seg: i, t: 0, pt: pts[i] };
+}
+
+// 两条河"贴在一起"的顶点对（容差 3 世界 px）；按河对缓存，鼠标移动时不重复扫
+const _junctionCache = new Map();
+function riverJunctions(riA, riB){
+  const key = riA < riB ? riA + ',' + riB : riB + ',' + riA;
+  if (_junctionCache.has(key)) return _junctionCache.get(key);
+  const A = riverPts(riA), B = riverPts(riB), out = [];
+  for (let i = 0; i < A.length; i++){
+    for (let j = 0; j < B.length; j++){
+      const d = Math.hypot(A[i][0]-B[j][0], A[i][1]-B[j][1]);
+      if (d <= 3) out.push({ i, j, d });
+    }
+  }
+  _junctionCache.set(key, out);
+  return out;
+}
+
+// 取最顺手的汇流点：优先离两个锚点索引最近的那个（同分再看几何距离）
+function pickJunction(riA, riB, ia, ib){
+  const js = riverJunctions(riA, riB);
+  if (!js.length) return null;
+  let best = null, bestScore = Infinity;
+  for (const j of js){
+    const score = Math.abs(j.i - ia) + Math.abs(j.j - ib);
+    if (score < bestScore || (score === bestScore && j.d < best.d)){ best = j; bestScore = score; }
+  }
+  return best;
+}
+
+// 取段主体：同一条河直接切片；不同河则经最近汇流点拼成一条折线
+function buildChainPts(a, b){
+  if (a.ri === b.ri){
+    const pts = riverSlice(a, b);
+    return pts ? { pts, legs: 1 } : null;
+  }
+  const j = pickJunction(a.ri, b.ri, a.seg, b.seg);
+  if (!j) return null;
+  const pa = riverPts(a.ri)[j.i], pb = riverPts(b.ri)[j.j];
+  const mid = [ (pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2 ];
+  const s1 = riverSlice(a, vertexAnchor(a.ri, j.i));
+  const s2 = riverSlice(vertexAnchor(b.ri, j.j), b);
+  if (!s1 || !s2) return null;
+  s1[s1.length-1] = mid.slice();
+  s2[0] = mid.slice();
+  return { pts: s1.concat(s2.slice(1)), legs: 2, junction: mid };
+}
+
+// 生成一条"沿河"边界线；src 记下来源（单河或跨河），河道数据变了可以重取
 function makeRiverEdge(a, b){
-  const pts = riverSlice(a, b);
-  if (!pts) return null;
-  const fwd = (a.seg < b.seg) || (a.seg === b.seg && a.t <= b.t);
-  const from = fwd ? a : b, to = fwd ? b : a;
+  const chain = buildChainPts(a, b);
+  if (!chain || !chain.pts || chain.pts.length < 2) return null;
+  const pts = chain.pts;
+  const src = chain.legs === 1
+    ? { type:'river', ri:a.ri,
+        a:{ seg:+a.seg, t:+a.t.toFixed(4) }, b:{ seg:+b.seg, t:+b.t.toFixed(4) } }
+    : { type:'river-chain', rivers:[a.ri, b.ri], junction: chain.junction.map(v => Math.round(v*100)/100),
+        a:{ ri:a.ri, seg:+a.seg, t:+a.t.toFixed(4) },
+        b:{ ri:b.ri, seg:+b.seg, t:+b.t.toFixed(4) } };
   return {
     id: nextEdgeId(),
     pts,
     ends: [
-      { kind:'river', id:'r'+from.ri, idx:from.seg, x:pts[0][0], y:pts[0][1] },
-      { kind:'river', id:'r'+to.ri,   idx:to.seg,   x:pts[pts.length-1][0], y:pts[pts.length-1][1] }
+      { kind:'river', id:'r'+a.ri, idx:a.seg, x:pts[0][0], y:pts[0][1] },
+      { kind:'river', id:'r'+b.ri, idx:b.seg, x:pts[pts.length-1][0], y:pts[pts.length-1][1] }
     ],
-    src: { type:'river', ri:a.ri,
-           a:{ seg:+a.seg, t:+a.t.toFixed(4) }, b:{ seg:+b.seg, t:+b.t.toFixed(4) } }
+    src
   };
 }
 
@@ -869,8 +927,9 @@ function draw(){
       const [ax,ay] = w2s(S.riverAnchor.pt[0], S.riverAnchor.pt[1]);
       ctx.beginPath(); ctx.arc(ax,ay,5,0,6.283);
       ctx.fillStyle = '#d35400'; ctx.fill();
-      if (S.riverHover && S.riverHover.ri === S.riverAnchor.ri){
-        const seg = riverSlice(S.riverAnchor, S.riverHover);
+      if (S.riverHover){
+        const chain = buildChainPts(S.riverAnchor, S.riverHover);
+        const seg = chain && chain.pts;
         if (seg && seg.length > 1){
           ctx.beginPath();
           for (let i=0;i<seg.length;i++){
@@ -1159,12 +1218,12 @@ cv.addEventListener('pointerdown', e => {
     const hit = hitRiverPoint(wx, wy, 16);
     if (!hit){ toast('没点到河：请点在河道上'); return; }
     if (!S.riverAnchor){ S.riverAnchor = hit; draw(); return; }
-    if (hit.ri !== S.riverAnchor.ri){
-      toast('两次点击要在同一条河上；跨河请分两次取段，端点会自动焊在一起');
+    const cross = hit.ri !== S.riverAnchor.ri;
+    const e = makeRiverEdge(S.riverAnchor, hit);
+    if (!e){
+      toast(cross ? '这两条河没有直接相接（汇流口离得太远），请分段取' : '两点几乎重合，没有生成');
       return;
     }
-    const e = makeRiverEdge(S.riverAnchor, hit);
-    if (!e){ toast('两点几乎重合，没有生成'); return; }
     snap();
     edges.push(e);
     S.riverAnchor = null;
@@ -1172,7 +1231,7 @@ cv.addEventListener('pointerdown', e => {
     FACES = null; facesReady = false;          // 边变了，平面划分要重算
     log('沿河取段', { 边: e.id, 河: 'r' + e.src.ri, 点数: e.pts.length });
     scheduleSave(); scheduleFaces(); renderSel(); renderList(); draw();
-    toast('已取河段：' + e.pts.length + ' 个点');
+    toast((cross ? '跨河取段：' : '已取河段：') + e.pts.length + ' 个点');
     return;
   }
 
@@ -2001,11 +2060,11 @@ window.addEventListener('resize', resize);
 
 window.__BORDER_EDITOR__ = {
   S, draw, fit, center, w2s, s2w, snapTarget, buildRealm, buildNet, pointInPoly, dijkstra, commitDraft,
-  riverPts, hitRiverPoint, riverSlice, makeRiverEdge,
+  riverPts, hitRiverPoint, riverSlice, makeRiverEdge, buildChainPts, riverJunctions, vertexAnchor,
   doBuildRealm, applyRealm, dropRealm, commitLoop, ringsOverlap, insideDeep, insideRatio, hitRealm, syncRealmsForEdge, vertexAt, polyArea, isClosedRing, undo, redo,
   get edges(){ return edges; }, get realms(){ return realms; }, get owner(){ return owner; },
   get cities(){ return cities; }, get nations(){ return nations; },
-  setVector(V){ S.V = V; bgKey = ''; },
+  setVector(V){ S.V = V; bgKey = ''; _junctionCache.clear(); },
   setEdges(list){ edges = list; },
   repairEdgeIds, nextEdgeId, repairRealmIds, nextRealmId, resolveClash, inPatch, patchPath,
   computeFaces, faceAt, get FACES(){ return FACES; },

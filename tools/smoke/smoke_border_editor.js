@@ -384,6 +384,32 @@ check(!!api.S.draft.end, '终点应吸附到河上');
   api.setEdges([]);
 }
 
+// ---- 18) 跨河取段：两条河在汇流点相接，一次点击跨过去 ----
+{
+  api.setVector({ sea:[], lakes:[], coasts:[], rivers:[
+    [3, 100,600, 300,600, 500,600],      // A：水平，末端 (500,600)
+    [3, 500,600, 500,700, 500,800],      // B：竖直，起点 (500,600) 与 A 相接
+    [3, 800,600, 800,700]                // C：离群，与谁都不接
+  ] });
+  api.setEdges([]);
+  const a = api.hitRiverPoint(300, 600, 6);      // A 上
+  const b = api.hitRiverPoint(500, 750, 6);      // B 上
+  check(a && b && a.ri === 0 && b.ri === 1, '跨河：两次点击没落在不同河上');
+  const chain = api.buildChainPts(a, b);
+  check(!!chain && chain.legs === 2, '跨河：没有拼成两条腿');
+  check(chain.pts.length === 4, '跨河点数不对：' + chain.pts.length);   // 300,600 → 500,600 → 500,700 → 500,750
+  check(Math.abs(chain.pts[1][0] - 500) < 0.01, '跨河：接缝没落在汇流点');
+  const e = api.makeRiverEdge(a, b);
+  check(!!e && e.src.type === 'river-chain', '跨河：src 没标成 river-chain');
+  check(e.src.rivers[0] === 0 && e.src.rivers[1] === 1, '跨河：src 河号不对');
+  check(e.ends[0].id === 'r0' && e.ends[1].id === 'r1', '跨河：端点河号不对');
+
+  // 离群的第三条河：应当失败而不是硬连一条直线
+  const c = api.hitRiverPoint(800, 650, 6);
+  const bad = api.makeRiverEdge(a, c);
+  check(bad === null, '不相接的两条河不应生成边（实际 ' + (bad && bad.pts.length) + ' 点）');
+}
+
 // ---- 17) 严格闭环：四条沿河边首尾相接，不用水系找路也能成环 ----
 {
   api.setVector({ sea:[], lakes:[], coasts:[], rivers:[

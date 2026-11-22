@@ -441,6 +441,69 @@ check(!!api.S.draft.end, '终点应吸附到河上');
   api.S.strict = false;
 }
 
+// ---- 19) 海岸线取段 + 河海跨接：河口处一次取段 ----
+{
+  api.setVector({ sea:[], lakes:[],
+    rivers:[[3, 100,600, 300,600, 500,600]],
+    coasts:[{ pts:[500,600, 500,700, 500,800], closed:false }] });
+  api.setEdges([]);
+  const a = api.hitWaterPoint(400, 600, 6);
+  const c1 = api.hitWaterPoint(500, 650, 6);
+  check(a && a.kind === 'river', '河海：第一次没有命中河');
+  check(c1 && c1.kind === 'coast', '河海：第二次没有命中海岸线（实际 ' + (c1 && c1.kind) + '）');
+  const e = api.makeWaterEdge(a, c1);
+  check(!!e, '河海：河口处没有生成边');
+  check(e.pts.length === 3, '河海：点数不对 ' + e.pts.length);
+  check(e.ends[0].kind === 'river' && e.ends[1].kind === 'coast', '河海：端点类型不对');
+  check(e.src.type === 'water-chain', '河海：src 类型不对 ' + e.src.type);
+
+  // 纯海岸线取段
+  const c2 = api.hitWaterPoint(500, 750, 6);
+  const c3 = api.hitWaterPoint(500, 790, 6);
+  const e2 = api.makeWaterEdge(c2, c3);
+  check(!!e2 && e2.pts.length === 2, '海岸线内部取段失败');
+  check(e2.ends[0].id.indexOf('c') === 0, '海岸线端点 id 不对：' + e2.ends[0].id);
+}
+
+// ---- 20) 快捷键与生成地块：1..5 切工具、Delete 删选中、点面生成唯一编号地块 ----
+{
+  const key = (k, extra) => listeners.win.keydown(Object.assign({
+    key:k, ctrlKey:false, metaKey:false, altKey:false,
+    target:{ tagName:'DIV' }, preventDefault(){}
+  }, extra || {}));
+
+  key('5'); check(api.S.mode === 'parcel', '数字键 5 没切到「生成地块」');
+  key('1'); check(api.S.mode === 'sel', '数字键 1 没切回选择');
+  key('2'); check(api.S.mode === 'draw', '数字键 2 没切到画边界');
+  key('3'); check(api.S.mode === 'river', '数字键 3 没切到沿水系');
+  key('4'); check(api.S.mode === 'loop', '数字键 4 没切到闭环');
+
+  // Delete 删除选中的边界线
+  api.setEdges([
+    { id:'x1', pts:[[0,0],[10,0]], ends:[] },
+    { id:'x2', pts:[[0,10],[10,10]], ends:[] }
+  ]);
+  api.S.selEdge = new Set(['x1']);
+  key('Delete');
+  check(api.edges.length === 1 && api.edges[0].id === 'x2', 'Delete 没删掉选中的边界线（剩 ' + api.edges.length + '）');
+
+  // 点面生成地块：唯一编号 + 上色 + 重复不新增
+  api.realms.length = 0;
+  const box = [[0,0],[100,0],[100,100],[0,100],[0,0]];
+  api.createParcelFromFace({ ring: box, holes: [] });
+  check(api.realms.length === 1, '生成地块失败');
+  const p1 = api.realms[0];
+  check(/^p\d{4}$/.test(p1.id), '地块编号格式不对：' + p1.id);
+  check(!!p1.color && p1.color[0] === '#', '地块没有配色');
+  api.createParcelFromFace({ ring: box, holes: [] });
+  check(api.realms.length === 1, '同一块地不应重复生成');
+
+  // 再画一块，编号要递增且不重
+  api.createParcelFromFace({ ring: [[200,200],[300,200],[300,300],[200,300],[200,200]], holes: [] });
+  check(api.realms.length === 2, '第二块没生成');
+  check(api.realms[0].id !== api.realms[1].id, '两块地编号重复');
+}
+
 console.log('PASS  国界绘制器：补全/闭环/内外判定/悬空报错/归属应用/拖点重算/沿河取段');
   process.exit(0);
 })().catch(e => { console.error('FAIL: ' + e.message); process.exit(1); });

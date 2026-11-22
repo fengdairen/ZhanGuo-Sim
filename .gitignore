@@ -56,3 +56,5 @@ src/ZhanGuo.Game/assets/map/
 # ===== Python =====
 __pycache__/
 *.pyc
+# 卫星底图层：由 tools/pipeline/make_satellite_layer.py 从 assets/source/卫星.png 生成
+dist/map-review/satellite.jpg

@@ -615,6 +615,26 @@ check(!!api.S.draft.end, '终点应吸附到河上');
   check(r.terrain === 'lake', 'R 快捷键没有切成湖泊');
 }
 
+// ---- 26) 撤销/重做不能丢地块（曾经把画好的面全抹掉） ----
+{
+  api.setEdges([]);
+  api.realms.length = 0;
+  api.S.selRealm = null;
+  api.snap();                                  // 记下"还没有地块"的状态
+  api.createParcelFromFace({ ring: [[0,0],[100,0],[100,100],[0,100],[0,0]], holes: [] });
+  api.realms[0].name = '测试块';
+  api.S.terrain = null;
+  api.setTerrain(api.realms[0], 'mountain');
+  const n0 = api.realms.length;
+  check(n0 === 1, '测试前应当有 1 个地块');
+  api.undo();
+  check(api.realms.length === 0, '撤销后应当回到没有地块：' + api.realms.length);
+  api.redo();
+  check(api.realms.length === n0, '重做没有把地块找回来：' + api.realms.length);
+  check(api.realms[0].name === '测试块', '重做后名称丢了：' + api.realms[0].name);
+  check(api.realms[0].terrain === 'mountain', '重做后地形丢了：' + api.realms[0].terrain);
+}
+
 console.log('PASS  国界绘制器：补全/闭环/内外判定/悬空报错/归属应用/拖点重算/沿河取段');
   process.exit(0);
 })().catch(e => { console.error('FAIL: ' + e.message); process.exit(1); });

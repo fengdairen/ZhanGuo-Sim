@@ -199,6 +199,7 @@ TPL = r"""<!DOCTYPE html>
   <label><input type="checkbox" id="lFill" checked>疆域填充<input type="range" id="aFill" min="0" max="100" value="100"><span class="pc" id="pFill">100</span></label>
   <label><input type="checkbox" id="lCity" checked>城邑<input type="range" id="aCity" min="0" max="100" value="100"><span class="pc" id="pCity">100</span></label>
   <label><input type="checkbox" id="lFace">面（平面划分）</label>
+  <label title="关：只按你画的边界线切面（河流只是阻挡，不会把地块劈开）；开：河流海岸湖泽也参与切面（旧行为）"><input type="checkbox" id="lSliceWater">水系切面（旧行为）</label>
   <label><input type="checkbox" id="lName" checked>城名</label>
 </div>
 
@@ -255,7 +256,8 @@ const S = {
   V:{sea:[],rivers:[],lakes:[],coasts:[]},
   scale:0.15, tx:0, ty:0, drag:null, box:null, cursor:null,
   draft:null, drawTarget:null,
-  riverAnchor:null, riverHover:null, strict:false, layersOpen:false
+  riverAnchor:null, riverHover:null, strict:false, layersOpen:false,
+  sliceByWater:false   // false = 只按边界线切面（河不会把地块劈开）
 };
 
 // ---- 使用习惯：图层开关 / 透明度 / 严格闭环 / 图层面板是否展开，记在本机 ----
@@ -272,13 +274,15 @@ function loadPrefs(){
     }
     if (typeof p.strict === 'boolean') S.strict = p.strict;
     if (typeof p.layersOpen === 'boolean') S.layersOpen = p.layersOpen;
+    if (typeof p.sliceByWater === 'boolean') S.sliceByWater = p.sliceByWater;
   }catch(_){}
 }
 function savePrefs(){
   try{
     if (typeof localStorage === 'undefined') return;
     localStorage.setItem(PREF_KEY, JSON.stringify({
-      layers: S.layers, alpha: S.alpha, strict: !!S.strict, layersOpen: !!S.layersOpen
+      layers: S.layers, alpha: S.alpha, strict: !!S.strict,
+      layersOpen: !!S.layersOpen, sliceByWater: !!S.sliceByWater
     }));
   }catch(_){}
 }
@@ -2040,17 +2044,30 @@ async function pushSave(){
 
 /* ================= 撤销 ================= */
 const hist = [], fut = [];
-function snapshot(){ return JSON.stringify({edges, claims, owner}); }
+// 快照必须包含 realms：地块是内存对象，只存 edges/claims 会在撤销时把它们全丢掉
+function snapshot(){
+  return JSON.stringify({
+    edges, claims, owner,
+    realms: realms.map(r => ({
+      id:r.id, name:r.name || '', note:r.note || '', terrain:r.terrain || 'plain',
+      color:r.color || '', nation:r.nation || '', faction:r.faction || '',
+      edges:r.edges || [], ring:r.ring, holes:r.holes || [], area:r.area, seed:r.seed || null
+    }))
+  });
+}
 function snap(){ hist.push(snapshot()); if (hist.length>60) hist.shift(); fut.length = 0; }
 function applyState(s){
   const o = JSON.parse(s);
   edges = o.edges || [];
   claims = o.claims || [];
   owner = o.owner || {};
+  // 有 realms 就直接还原；老快照（没有 realms 字段）才退回"按面重算"
+  const hadRealms = Array.isArray(o.realms);
+  if (hadRealms) realms = o.realms.map(r => Object.assign({}, r, { _claim: null }));
   S.selEdge = new Set(); S.selRealm = null; S.selRealmNation = null; S.draft = null;
   FACES = null; facesReady = false;
   renderSel(); draw(); scheduleSave();
-  computeFaces();
+  if (!hadRealms && window.Geom) computeFaces();
 }
 function undo(){ if(!hist.length){ log('撤销：无可撤销'); return; } fut.push(snapshot()); const s = hist.pop(); log('撤销 → 剩 ' + hist.length + ' 步'); applyState(s); }
 function redo(){ if(!fut.length){ log('重做：无可重做'); return; } hist.push(snapshot()); const s = fut.pop(); log('重做 → 剩 ' + fut.length + ' 步'); applyState(s); }
@@ -2104,7 +2121,13 @@ function rebuildRealms(){
       }
     }
     if (!f){ log('认领无法归位', { face: c.face || null, seed: c.seed }); continue; }
-    byFace.set(f.id, { ring: f.ring, area: f.area, holes: f.holes || [], seed: c.seed, claim: c });
+    // 两个认领落到同一个面（比如河被拿掉后左右两半合成一块）：保留信息多的那条
+    const prev = byFace.get(f.id);
+    const score = c2 => (c2.name ? 2 : 0) + (c2.terrain && c2.terrain !== 'plain' ? 1 : 0) + (c2.id ? 1 : 0);
+    if (!prev || score(c) > score(prev.claim)){
+      if (prev) log('认领合并', { face: f.id, 保留: c.id || '?', 丢弃: prev.claim.id || '?' });
+      byFace.set(f.id, { ring: f.ring, area: f.area, holes: f.holes || [], seed: c.seed, claim: c });
+    }
   }
   // 同一国家认领了"大面 + 里面那个洞"时，把洞填掉，否则会看成两块
   const claimedFaces = new Map();     // face.id -> nation
@@ -2174,6 +2197,7 @@ function scheduleFaces(delay){
 }
 function computeFaces(){
   if (faceBusy) return;
+  if (!window.Geom) return;              // 单测环境没有 geom.js
   faceBusy = true;
   toast('正在计算面…');
   setTimeout(() => {
@@ -2183,7 +2207,8 @@ function computeFaces(){
       for (const r of S.V.rivers){ const pts = []; for (let i=1;i<r.length;i+=2) pts.push([r[i], r[i+1]]); water.push(pts); }
       for (const c of S.V.coasts){ const pts = []; for (let i=0;i<c.pts.length;i+=2) pts.push([c.pts[i], c.pts[i+1]]); water.push(pts); }
       for (const l of S.V.lakes){ const pts = []; for (let i=0;i<l.pts.length;i+=2) pts.push([l.pts[i], l.pts[i+1]]); water.push(pts); }
-      const res = window.Geom.build(edges.map(e => e.pts).concat(water), { minArea: 300 });
+      const res = window.Geom.build(
+        edges.map(e => e.pts).concat(S.sliceByWater ? water : []), { minArea: 300 });
       FACES = res.faces.map((f, i) => ({ id: 'F' + (i + 1), ring: f.ring, area: f.area,
                                          outer: !!f.outer, holes: f.holes || [],
                                          center: window.Geom.representative(f) }));
@@ -2343,6 +2368,17 @@ for (const [id,key] of Object.entries(LM)){
   };
 }
 
+// 水系是否参与切面（默认关：河流只当屏障，不劈开地块）
+if ($('lSliceWater')){
+  $('lSliceWater').checked = !!S.sliceByWater;
+  $('lSliceWater').onchange = () => {
+    S.sliceByWater = $('lSliceWater').checked;
+    savePrefs();
+    toast('水系切面：' + (S.sliceByWater ? '开（河流会把面切开）' : '关（只按边界线切）'));
+    scheduleFaces(0);
+  };
+}
+
 // 图层透明度：aXxx 滑块 ↔ S.alpha[xxx]
 const AMAP = {aSat:'sat',aSea:'sea',aLake:'lake',aCoast:'coast',aRiver:'river',aMount:'mount',aEdge:'edge',aFill:'fill',aCity:'city'};
 for (const [id, key] of Object.entries(AMAP)){
@@ -2385,7 +2421,7 @@ window.__BORDER_EDITOR__ = {
       createParcelFromFace, deleteSelection, setMode, parcelColor, pushSave, rebuildRealms,
   loadPrefs, savePrefs, setTerrain, terrainBase, TERRAIN_NAME,
   computeFaces, faceAt, get FACES(){ return FACES; },
-  snap(){ hist.push(JSON.stringify({edges, realms})); fut.length = 0; }
+  snap,
 };
 
 (async function init(){

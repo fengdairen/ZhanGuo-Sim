@@ -150,18 +150,35 @@ for v, _ in order:
     acc[v] = s
 
 # 5. 输出
+# 源头节点：度=1 且不在海边（河口也是度1，但要排除）。
+# rivers_src.json 与 rivers_w.json 平行的数组：0=无源头端 1=首点是源头 2=末点是源头 3=两端都是。
+sources = {v for v in vpos if deg[v] == 1 and not near_coast(vpos[v][0], vpos[v][1])}
+print(f"源头节点 {len(sources)}")
+
 out = []
+flags = []
 for a, b, L, pts in edges:
     up = max(acc.get(a, 0.0), acc.get(b, 0.0))
     width = 1.3 + 3.2 * math.log10(1 + up / 120.0)
     width = max(1.3, min(12.0, width))
     out.append([round(width, 2)] + [round(c, 1) for xy in pts for c in xy])
+    if a in sources and b in sources:
+        flags.append(3)
+    elif a in sources:
+        flags.append(1)
+    elif b in sources:
+        flags.append(2)
+    else:
+        flags.append(0)
 
 # 环：不进图算汇流，按自身长度给个中等线宽，绝不能丢（丢了就是河道缺一段）
 for L, pts in loops:
     width = max(1.3, min(9.0, 1.3 + 2.2 * math.log10(1 + L / 160.0)))
     out.append([round(width, 2)] + [round(c, 1) for xy in pts for c in xy])
+    flags.append(0)
 
 (VEC / "rivers_w.json").write_text(json.dumps(out, separators=(",", ":")), encoding="utf-8")
+(VEC / "rivers_src.json").write_text(json.dumps(flags, separators=(",", ":")), encoding="utf-8")
 ws = [e[0] for e in out]
-print(f"线宽 {min(ws):.1f}–{max(ws):.1f}，段 {len(out)}（其中环 {len(loops)}），{(VEC / 'rivers_w.json').stat().st_size / 1024:.0f} KB")
+tails = sum(1 for f in flags if f)
+print(f"线宽 {min(ws):.1f}–{max(ws):.1f}，段 {len(out)}（其中环 {len(loops)}），源头端 {tails}，{(VEC / 'rivers_w.json').stat().st_size / 1024:.0f} KB")

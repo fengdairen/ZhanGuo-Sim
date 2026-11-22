@@ -10,6 +10,7 @@ ditu.psd
 !/ditu.png
 !/城池.png
 !/城池名称.png
+!docs/**/*.png
 
 # ===== 调试与中间产物 =====
 tools/**/*.txt
@@ -34,10 +35,24 @@ data/map/_backup_*.csv
 data/map/rivers/_backup/
 
 # ===== 2026-11-13 整理 =====
-assets/
+/assets/
 tools/**/_*.txt
 tools/**/*.log
 tools/**/*.png
 data/map/_editor/_backup/
 data/map/rivers/_archive/
 .cache/
+
+# ===== Godot（2026-11-21 地图阅览器） =====
+# 引擎本体 181 MB，不进库；需要本机放置 Godot_v4.7.2-stable_mono_win64/
+Godot_v4.7.2-stable_mono_win64/
+src/ZhanGuo.Game/.godot/
+# 由 sync_game_data.py 生成的数据快照
+src/ZhanGuo.Game/data/
+# 由 bake_map.py 生成的 ID 图/调色板/国界（跑 构建地图位图.cmd 重建）
+src/ZhanGuo.Game/assets/map/
+.workbuddy/
+
+# ===== Python =====
+__pycache__/
+*.pyc

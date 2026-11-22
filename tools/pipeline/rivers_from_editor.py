@@ -183,6 +183,7 @@ def main():
     stat = {r: [0, 0.0] for r in (1, 2, 3, 4)}
     rivers = {}
     bad = 0
+    valid = []               # (seg, pts, src_flag) 与 lines 平行，供源头判定
     for s in segs:
         pts = s.get("pts") or []
         if len(pts) < 2:
@@ -220,13 +221,60 @@ def main():
         if not r["name"] and s.get("name"):
             r["name"] = s["name"]
 
+        # 源头端（flow=-1 末点 / 否则首点）：端上没有 link（汇流/河口/海/岔流）
+        # 也没有 join（汇入记录）才算候选天然源头
+        src_at = len(clean) - 1 if s.get("flow") == -1 else 0
+        blocked = any(l.get("at") == src_at for l in (s.get("links") or [])) \
+            or any(j.get("at") == src_at for j in (s.get("joins") or []))
+        valid.append((s, clean, src_at, blocked))
+
     if not lines:
         print("描迹文件里没有有效河段（每条至少 2 个点）")
         sys.exit(3)
 
+    # ---- 天然源头标记（蝌蚪尾渲染用）----
+    # rivers_src.json 与 rivers_w.json 平行：0=无源头端 1=首点 2=末点。
+    # 数据语义（无 link/join）为主，几何兜底排除漏记录的汇合口、
+    # 出湖口和贴画布边的界外河：
+    def spring_flags():
+        canvas = data.get("canvas") or [0, 0]
+        lake_pts = []
+        for l in (data.get("lakes") or []):
+            lake_pts.extend(l.get("pts") or [])
+        flags = [0] * len(lines)
+        n = 0
+        for k, (s0, clean, src_at, blocked) in enumerate(valid):
+            if blocked:
+                continue
+            p = clean[src_at]
+            ok = True
+            for j, (_, other, _, _) in enumerate(valid):   # 漏记录的汇合口
+                if j == k:
+                    continue
+                for q in other:
+                    if (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 <= 9.0:
+                        ok = False
+                        break
+                if not ok:
+                    break
+            if ok:                                          # 出湖口
+                for q in lake_pts:
+                    if (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 <= 16.0:
+                        ok = False
+                        break
+            if ok and canvas[0] > 0:                        # 贴画布边=界外河
+                if p[0] < 8 or p[1] < 8 or p[0] > canvas[0] - 8 or p[1] > canvas[1] - 8:
+                    ok = False
+            if ok:
+                flags[k] = 1 if src_at == 0 else 2
+                n += 1
+        print(f"天然源头 {n} / {len(lines)} 段")
+        return flags
+
     VEC.mkdir(parents=True, exist_ok=True)
     atomic_write(VEC / "rivers.json", json.dumps(pts_flat, separators=(",", ":")))
     atomic_write(VEC / "rivers_w.json", json.dumps(lines, separators=(",", ":")))
+    atomic_write(VEC / "rivers_src.json", json.dumps(spring_flags(), separators=(",", ":")))
     atomic_write(VEC / "rivers_meta.json",
                  json.dumps({"rivers": rivers, "sections": meta}, ensure_ascii=False, separators=(",", ":")))
 

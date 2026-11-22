@@ -16,33 +16,43 @@
 ## 当前阶段
 
 **M0 已完成**：`ZhanGuo.Core` 已能脱离 Excel 计算全部公式，校验器 284 项全通过、偏差 0。
-**地图层数据已完成**：1040 城邑（30 都 / 61 城 / 949 邑）+ 54 部族，全部命名、已填人口与归属（见 `docs/2-数据/21-地图-城邑与部族.md`）。
-下一步 M1：回合推进 + 事件日志 + 回放（仍不接 LLM）。
+**地图层数据已完成**：1040 城邑（30 都 / 61 城 / 949 邑）+ 54 部族，全部命名、人口已填；
+**地图数据字段/join/坑见 `docs/2-数据/28-地图数据-给Agent的字段与取用.md`；`data/map/README.md` 是数据目录入口。**
+但 `ownership.csv` 目前 1040 行 owner 全空，地图侧以 `faces.json` 的 289 个面/`borders.json` 的 claims 为准（见 `docs/3-工程/36-地图位图方案.md`）。
+**Godot 舆图阅览器观感版已落地**：`src/ZhanGuo.Game`，ID 位图填色 + 强制内渐变 + **从 ID 图直接提取的国界**（无面环飞线/无断头）+ 山地；1x 全城名，最大 1.5x；1600×900 实测 p95 ≤ 8.4 ms，VRAM 222–238 MB。
+**当前优先级是地图阅览器**；数据层国策/数值界面暂缓，M1（回合推进 + 事件日志 + 回放）顺延。
 
 ## 已知风险（动手前先看）
 
 见 `docs/3-工程/32-风险与评审.md`：
 
 1. **`data/events.jsonl` 从未生成**——变更单写入链路"测过但没用过"，M1 前必须真跑一次
-2. **文档的状态段最容易腐坏**——推进里程碑时务必回头改「当前状态」这类段落
-3. **推送需要 `danger-full-access`**——沙箱禁止创建管道，`git push` 会报 `couldn't create signal pipe`
+2. **`ownership.csv` 与 `faces/claims` 两套归属尚未对齐**——1040 城无主，289 面有国；M1 按城算税基前必须解决
+3. **文档的状态段最容易腐坏**——推进里程碑时务必回头改「当前状态」这类段落
+4. **推送需要 `danger-full-access`**——沙箱禁止创建管道，`git push` 会报 `couldn't create signal pipe`
 
 ## 工作区结构
 
 ```
 /
-├── 启动数据台.cmd / 重建地图.cmd    两个入口
+├── 启动数据台.cmd / 重建地图.cmd    两个编辑期入口
+├── 构建地图位图.cmd / 启动地图阅览器.cmd  Godot 舆图入口
 ├── 备份.xlsm                       数据模板（只读参考，别改）
+├── Godot_v4.7.2-stable_mono_win64/  Godot 4.7.2 .NET 版（181 MB，不进库）
 ├── assets/                         源图与 PSD（source/ 七张原图、ditu.psd，不进库）
 ├── data/                           state.json + map/（城邑/部族/人口/归属/经济 + rivers/ vector/）
 ├── dist/                           产物：index.html、river-editor/、map-review/、map-vector/
 ├── docs/                           00 入口 + 1-设计 … 6-推演记录（见 docs/README.md）
 ├── materials/                      用户提供的原始材料（推演风格 / 军事设计）
-├── src/                            Core（纯公式）/ Workbench（WPF）/ Verify（校验器）
-├── tools/
-│   ├── pipeline/                   当前在用的脚本（21 个）
-│   ├── smoke/                      冒烟测试（3 个）
-│   └── legacy/                     历史脚本（47 个，不再维护）
+├── src/
+│   ├── ZhanGuo.Core/               纯公式（无 UI 依赖）
+│   ├── ZhanGuo.Workbench/          WPF 数据台（编辑期）
+│   ├── ZhanGuo.Verify/             校验器
+│   └── ZhanGuo.Game/               Godot 4.7.2 .NET 舆图阅览器
+└── tools/
+    ├── pipeline/                   当前在用的脚本（31 个）
+    ├── smoke/                      冒烟测试（7 个）
+    └── legacy/                     历史脚本（47 个，不再维护）
 ```
 
 **新增文件前先看 `docs/3-工程/33-目录结构.md`。**
@@ -59,11 +69,21 @@ $env:DOTNET_CLI_UI_LANGUAGE = 'en'   # 中文错误信息在 GBK 控制台下会
 dotnet build src\ZhanGuo.Workbench -c Release
 dotnet run  --project src\ZhanGuo.Verify -- <repo>    # 公式校验，exit 0 即通过
 python tools\pipeline\export_state.py                          # xlsm → JSON
+
+# Godot 舆图阅览器（4.7.2 mono / .NET 10）
+python tools\pipeline\sync_game_data.py                        # data/ → res://data/（.txt）
+dotnet build src\ZhanGuo.Game -c Debug                         # 引擎运行时加载 Debug 目录程序集！
+                                                               # （只 build Release 的话改动对运行不生效，见 3-工程/40 §4）
+python tools\pipeline\bake_map.py                              # ID 图 + ID 轮廓国界
+.\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe --path src\ZhanGuo.Game
+.\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe --headless --path src\ZhanGuo.Game -- --map-smoke
+.\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe --path src\ZhanGuo.Game -- --map-bench
 ```
 
 ## 环境备注（踩过的坑）
 
-- Python 用 `load_workspace_dependencies` 返回的解释器路径，已装 openpyxl / pandas。
+- Python 用 `load_workspace_dependencies` 返回的解释器路径，已装 openpyxl / pandas / Pillow / numpy。
+  **系统 `python` 不一定有 Pillow**；跑 `bake_map.py` 用 `构建地图位图.cmd` 或上面的 bundled 路径。
 - **PowerShell 控制台输出中文会乱码**（GBK/UTF-8 混淆）。
   对策：脚本把结果写成 UTF-8 文件，再用 `read` 工具读；不要靠 stdout 看中文。
 - `.xlsm` 用 `openpyxl.load_workbook(..., keep_vba=True)` 读取；**不要改名成 .xlsx**。
@@ -72,9 +92,14 @@ python tools\pipeline\export_state.py                          # xlsm → JSON
   ```powershell
   Start-Process $exe -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
   ```
-- **NuGet 在当前网络下不可达**（SSL 认证失败），所以不能做 self-contained / 单文件发布，
-  只能框架依赖发布（需要本机 .NET 10 桌面运行时）。
+- **NuGet 在当前网络下不可达**（SSL 认证失败）。Godot 的 `Godot.NET.Sdk` 走
+  `GodotSharp/Tools/nupkgs` 本地源（`src/ZhanGuo.Game/NuGet.config`），所以 C# 工程能离线构建；
+  WPF 发布仍只能框架依赖。
 - `dotnet new` 会因为写 `.dotnet` 哨兵文件而被沙箱拒绝；直接手写 `.csproj` 更省事。
+- **Godot 在沙箱里跑要重定向 `APPDATA`**，否则 `user://logs` 创建失败：
+  ```powershell
+  $env:APPDATA = "<repo>\.cache\appdata"
+  ```
 
 ## 文档约定
 

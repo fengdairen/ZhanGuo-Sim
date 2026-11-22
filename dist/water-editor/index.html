@@ -1,0 +1,644 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>战国演义 · 河流水量调节</title>
+<style>
+  :root{
+    --paper:#f3e8cf; --card:#faf3e2; --ink:#33241a; --line:rgba(120,90,56,.30);
+    --accent:#2d5d80; --dim:#8a7350; --desk:#54483a;
+    --ok:#3f8f6a; --warn:#b0503c; --soft:rgba(45,93,128,.07);
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  html,body{margin:0;min-height:100%}
+  body{
+    background:var(--desk);font:15px/1.7 "Songti SC","SimSun",serif;color:var(--ink);
+    padding:30px 18px 44px;display:flex;justify-content:center;
+  }
+  .sheet{width:min(1200px,100%);background:var(--paper);border-radius:3px;padding:30px 36px 26px;
+    box-shadow:0 18px 60px rgba(0,0,0,.45),0 0 0 1px rgba(0,0,0,.2)}
+  header{display:flex;align-items:flex-end;gap:14px;border-bottom:2px solid var(--line);padding-bottom:14px}
+  h1{font-size:24px;margin:0;letter-spacing:4px;font-weight:600}
+  .sub{color:var(--dim);font-size:13px;letter-spacing:1px}
+  .status{margin-left:auto;font-size:12.5px;color:var(--dim);text-align:right;line-height:1.5}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#b9a583;margin-right:6px;vertical-align:1px}
+  .dot.on{background:var(--ok)} .dot.off{background:var(--warn)}
+  .back{color:var(--accent);text-decoration:none;font-size:13px;border-bottom:1px solid rgba(45,93,128,.3)}
+
+  .tabs{display:flex;gap:8px;margin:22px 0 18px;flex-wrap:wrap}
+  .tab{border:1px solid var(--line);background:rgba(250,243,226,.6);color:var(--dim);
+    padding:7px 15px;border-radius:3px;cursor:pointer;font:14px/1.6 inherit;letter-spacing:1px}
+  .tab.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .tab b{font-weight:600;margin-left:6px;font-size:12px;opacity:.8}
+
+  .bar{height:5px;background:rgba(120,90,56,.16);border-radius:3px;overflow:hidden;margin:12px 0 18px}
+  .bar>i{display:block;height:100%;background:var(--accent);transition:width .2s}
+  .grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(300px,.85fr);gap:22px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:20px 22px}
+  .kicker{font-size:12px;letter-spacing:3px;color:var(--dim);margin-bottom:6px}
+  .rname{font-size:29px;letter-spacing:3px;font-weight:600;margin:0 0 6px}
+  .meta{font-size:13px;color:var(--dim);line-height:1.9}
+  .meta b{color:var(--ink);font-weight:600}
+  .tag{display:inline-block;border:1px solid var(--line);border-radius:2px;padding:1px 8px;margin-right:8px;font-size:12px;color:var(--accent)}
+  .tag.canal{color:#8a5ea8;border-color:rgba(138,94,168,.5)}
+  .hint{font-size:13px;color:#5d4c37;background:var(--soft);border-left:3px solid var(--accent);padding:10px 13px;margin:14px 0 0;line-height:1.85}
+
+  .wrow{display:flex;gap:9px;flex-wrap:wrap;margin:16px 0 8px}
+  .wbtn{min-width:62px;border:1px solid var(--line);background:rgba(255,255,255,.42);border-radius:3px;
+    padding:8px 6px 6px;cursor:pointer;font:19px/1.2 inherit;color:var(--ink)}
+  .wbtn small{display:block;font-size:11px;color:var(--dim);margin-top:3px}
+  .wbtn:hover{border-color:var(--accent)}
+  .wbtn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .wbtn.on small{color:rgba(255,255,255,.8)}
+  .wbtn.sm{min-width:38px;font-size:15px;padding:4px 3px}
+  .wbtn.sm small{display:none}
+
+  .actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:16px}
+  button.act{border:1px solid var(--line);background:rgba(250,243,226,.8);color:var(--ink);
+    padding:7px 14px;border-radius:3px;cursor:pointer;font:13.5px/1.6 inherit}
+  button.act:hover{border-color:var(--accent);color:var(--accent)}
+  button.act.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+  button.act.primary:hover{color:#fff;background:#254d69}
+  button.act:disabled{opacity:.4;cursor:not-allowed}
+
+  .listbox{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:3px;background:rgba(255,255,255,.28)}
+  .item{display:flex;align-items:center;gap:8px;padding:7px 11px;border-bottom:1px solid rgba(120,90,56,.14);cursor:pointer;font-size:13px}
+  .item:hover{background:var(--soft)}
+  .item.on{background:rgba(45,93,128,.15)}
+  .item .nm{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .item .lv{color:var(--dim);font-size:11.5px}
+  .pill{font-size:11px;border-radius:9px;padding:0 7px;background:rgba(120,90,56,.14);color:var(--dim)}
+  .pill.done{background:rgba(63,143,106,.16);color:var(--ok)}
+  .pill.dev{background:rgba(176,80,60,.14);color:var(--warn)}
+  .pill.w{background:rgba(45,93,128,.14);color:var(--accent)}
+
+  .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  input[type=search],select{border:1px solid var(--line);background:rgba(255,255,255,.5);color:var(--ink);
+    padding:5px 9px;border-radius:3px;font:13px/1.6 inherit}
+  input[type=search]{width:170px}
+
+  .seg{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 0;border-top:1px solid rgba(120,90,56,.16)}
+  .seg:first-child{border-top:0}
+  .seg .sid{font-family:Consolas,monospace;font-size:11.5px;color:var(--dim);width:46px}
+  .seg .sname{flex:1;min-width:120px;font-size:13.5px}
+  .seg.sel{background:var(--soft)}
+  .expect{font-size:13px;color:var(--dim)}
+  .expect b{color:var(--accent);font-weight:600}
+  .delta{color:var(--warn);font-size:12px}
+  .none{color:var(--dim);font-size:13px;padding:14px 0}
+
+  .mapwrap{border:1px solid var(--line);border-radius:3px;background:var(--card);overflow:hidden}
+  .mapbar{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--dim)}
+  .mapbar b{color:var(--ink);font-weight:600;margin-right:auto;letter-spacing:1px}
+  #map{display:block;width:100%;height:370px;background:#faf3e2;cursor:crosshair;touch-action:none}
+  .legend{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;border-top:1px solid var(--line);font-size:11.5px;color:var(--dim)}
+  .lg{padding:1px 6px;border-radius:2px;border:1px solid rgba(120,90,56,.25)}
+  .lg.cur{color:#fff;background:#c4452f;border-color:#c4452f}
+  .lg.par{color:#fff;background:#3f8f6a;border-color:#3f8f6a}
+  .lg.w1{background:#c6dce9}.lg.w2{background:#9cc4dd}.lg.w3{background:#6ba5ca}
+  .lg.w4{background:#3d7eae;color:#fff}.lg.w5{background:#1b5e8c;color:#fff}
+  .lg.tip{border:0;background:none;padding-left:0;color:#9a8464}
+
+  .sum{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:18px 0}
+  .sum div{background:var(--card);border:1px solid var(--line);border-radius:3px;padding:10px;text-align:center}
+  .sum b{font-size:21px;color:var(--accent);font-weight:600;display:block}
+  .sum span{font-size:12px;color:var(--dim)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid rgba(120,90,56,.14)}
+  th{color:var(--dim);font-weight:400;font-size:12px;letter-spacing:1px}
+  .change{max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:3px}
+  .offline{background:rgba(176,80,60,.08);border-left:3px solid var(--warn);padding:12px 15px;margin:16px 0;font-size:13.5px}
+  footer{margin-top:22px;font-size:11.5px;color:#9a8464;border-top:1px solid var(--line);padding-top:12px}
+  code{background:rgba(120,90,56,.12);padding:1px 5px;border-radius:3px;font-size:12px}
+</style>
+</head>
+<body>
+<div class="sheet">
+  <header>
+    <div>
+      <h1>河流水量调节</h1>
+      <div class="sub">两轮人工 · 先定无父河，再逐级复核</div>
+    </div>
+    <div class="status" id="svc"><span class="dot"></span>正在检查本地服务…</div>
+  </header>
+  <div style="margin-top:10px"><a class="back" href="../index.html">← 数据台</a></div>
+
+  <div class="offline" id="offline" hidden>
+    <b>本地服务未启动。</b>推荐双击根目录 <code>启动数据台.cmd</code> 后从首页进来；
+    也可以在这里选择 <code>data/map/rivers/river_segments.json</code> 离线编辑，完成后下载 JSON 自行替换。
+    <input type="file" id="file" accept=".json,application/json" style="margin-left:8px">
+  </div>
+
+  <nav class="tabs">
+    <button class="tab on" data-act="tab" data-arg="root">一 · 定无父河<b id="t1">—</b></button>
+    <button class="tab" data-act="tab" data-arg="review">二 · 逐河复核<b id="t2">—</b></button>
+    <button class="tab" data-act="tab" data-arg="save">三 · 写回<b id="t3">—</b></button>
+  </nav>
+
+  <div id="pane"><div class="card none">正在载入河流数据…</div></div>
+
+  <footer>
+    只改 <code>water</code> 字段；父子关系、几何、湖泽与海岸线一律不动。父河以河段端点的 <code>links</code> 为准，运河恒为根节点。
+  </footer>
+</div>
+
+<script src="../river-editor/nodes.js"></script>
+<script src="water_logic.js"></script>
+<script src="map.js"></script>
+<script>
+(function(){
+  'use strict';
+  var L = window.WaterLogic;
+  var S = {
+    data:null, model:null, original:null, shape:null, mode:null,
+    phase:'root', rootIdx:0, reviewIdx:0, filter:'all', query:'',
+    selectedSeg:null, reviewed:new Set(), decisions:new Map(),
+    initial:false, lastProp:null, dirty:false, saved:false, result:null,
+    step:1, floor:1,
+    layers:{sea:[],lakes:[],coasts:[],nodes:[]},
+    map:null, mapView:null, lastFocus:null
+  };
+  var pane = document.getElementById('pane');
+  var esc = function(v){
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  };
+  function setSvc(ok, text){
+    document.getElementById('svc').innerHTML =
+      '<span class="dot ' + (ok ? 'on' : 'off') + '"></span>' + esc(text);
+  }
+  function shapeOf(d){
+    return JSON.stringify({
+      segments: (d.segments || []).map(function(s){
+        var o = {}; Object.keys(s).forEach(function(k){ if(k !== 'water') o[k] = s[k]; }); return o;
+      }),
+      lakes: d.lakes || [], coasts: d.coasts || []
+    });
+  }
+  function makeLayers(d, vec){
+    vec = vec || {};
+    var haveVec = vec.sea || vec.lakes || vec.coasts;
+    return {
+      sea: vec.sea || [],
+      lakes: haveVec && vec.lakes ? vec.lakes : (d.lakes || []).map(function(l){ return { pts:l.pts || [] }; }),
+      coasts: haveVec && vec.coasts ? vec.coasts : (d.coasts || []).map(function(c){ return { pts:c.pts || [] }; }),
+      nodes: window.RIVER_NODES || []
+    };
+  }
+  function initData(d, mode, vec){
+    S.data = d; S.mode = mode;
+    S.layers = makeLayers(d, vec);
+    S.mapView = null; S.lastFocus = null;
+    S.model = L.buildModel(d);
+    S.original = L.snapshotWater(d);
+    S.shape = shapeOf(d);
+    S.decisions.clear(); S.reviewed.clear();
+    S.rootIdx = 0; S.reviewIdx = 0; S.phase = 'root';
+    S.initial = false; S.dirty = false; S.saved = false; S.result = null;
+    document.getElementById('offline').hidden = true;
+    setSvc(mode === 'server', mode === 'server' ? '本地服务在线 · 写回直达数据文件' : '离线模式 · 需下载后替换');
+    render();
+  }
+  function loadError(e){
+    pane.innerHTML = '<div class="offline"><b>载入失败：</b>' + esc(e && e.message || e) + '</div>';
+  }
+  async function boot(){
+    try{
+      var r = await fetch('/api/ping', { cache:'no-store' });
+      if(r.ok){
+        var j = await r.json();
+        if(j.ok){
+          var d = await (await fetch('/api/load', { cache:'no-store' })).json();
+          if(d.error) throw new Error(d.error);
+          var vec = null;
+          try{ vec = await (await fetch('/api/vector', { cache:'no-store' })).json(); }catch(_){}
+          initData(d, 'server', vec);
+          return;
+        }
+      }
+    }catch(e){}
+    setSvc(false, '本地服务未响应');
+    document.getElementById('offline').hidden = false;
+    pane.innerHTML = '<div class="card none">请选择 river_segments.json 开始编辑。</div>';
+  }
+  document.getElementById('file').addEventListener('change', function(e){
+    var f = e.target.files && e.target.files[0];
+    if(!f) return;
+    var fr = new FileReader();
+    fr.onload = function(){
+      try{ initData(JSON.parse(fr.result), 'offline'); }
+      catch(err){ loadError(err); }
+    };
+    fr.readAsText(f, 'utf-8');
+  });
+  window.addEventListener('beforeunload', function(e){
+    if(S.dirty && !S.saved){ e.preventDefault(); e.returnValue = ''; }
+  });
+
+  function wbtns(current, act, arg, small){
+    var out = '';
+    for(var n=1;n<=5;n++){
+      out += '<button class="wbtn' + (small ? ' sm' : '') + (n === current ? ' on' : '') +
+        '" data-act="' + act + '" data-w="' + n + '" data-arg="' + esc(arg || '') + '">' +
+        n + '<small>' + L.WATER_LABEL[n] + '</small></button>';
+    }
+    return out;
+  }
+  function tabs(){
+    document.querySelectorAll('.tab').forEach(function(t){
+      t.classList.toggle('on', t.dataset.arg === S.phase);
+    });
+    document.getElementById('t1').textContent = S.model ? S.decisions.size + '/' + S.model.roots.length : '—';
+    document.getElementById('t2').textContent = S.model ? S.reviewed.size + '/' + S.model.riverCount : '—';
+    document.getElementById('t3').textContent = S.dirty ? (S.saved ? '已写回' : '未写回') : '—';
+  }
+  function render(){
+    if(!S.model) return;
+    tabs();
+    if(S.phase === 'root') renderRoot();
+    else if(S.phase === 'review') renderReview();
+    else renderSave();
+    syncMap();
+  }
+
+  function legend(){
+    return '<div class="legend"><span class="lg cur">当前河</span><span class="lg par">父级</span>' +
+      [1,2,3,4,5].map(function(n){ return '<span class="lg w' + n + '">' + n + esc(L.WATER_LABEL[n]) + '</span>'; }).join('') +
+      '<span class="lg tip">滚轮缩放 · 拖动平移 · 点河跳转</span></div>';
+  }
+  function mapbar(){
+    return '<div class="mapbar"><b>舆图定位</b>' +
+      '<button class="act" data-act="map-fit">全图</button>' +
+      '<button class="act" data-act="map-locate">定位当前</button></div>';
+  }
+  function focusInfo(){
+    if(S.phase === 'root'){
+      var r = S.model.roots[S.rootIdx];
+      return { river:r && r.id, parent:null, seg:null };
+    }
+    if(S.phase === 'review'){
+      var g = viewList()[S.reviewIdx];
+      return { river:g && g.id, parent:g && g.parentRiver, seg:S.selectedSeg };
+    }
+    return { river:null, parent:null, seg:null };
+  }
+  function syncMap(){
+    var cv = document.getElementById('map');
+    if(!cv || !window.WaterMap){ S.map = null; return; }
+    var old = S.map ? S.map.getView() : S.mapView;
+    S.map = window.WaterMap.create(cv, { initialView:old, onPick:onMapPick });
+    S.map.setData(S.data, S.model);
+    S.map.setLayers(S.layers);
+    var f = focusInfo();
+    S.map.setFocus(f);
+    S.map.resize();
+    if(f.river && f.river !== S.lastFocus){ S.map.locate(); S.lastFocus = f.river; }
+    S.mapView = S.map.getView();
+  }
+  function onMapPick(h){
+    if(!h) return;
+    var g = S.model.groups.get(h.riverId);
+    if(!g) return;
+    if(S.phase === 'root' && g.level === 0){
+      S.rootIdx = S.model.roots.findIndex(function(x){ return x.id === g.id; });
+      render(); return;
+    }
+    S.phase = 'review';
+    var list = viewList();
+    var idx = list.findIndex(function(x){ return x.id === g.id; });
+    if(idx < 0){ S.filter = 'all'; S.query = ''; list = viewList(); idx = list.findIndex(function(x){ return x.id === g.id; }); }
+    S.reviewIdx = idx < 0 ? 0 : idx;
+    S.selectedSeg = h.segId;
+    render();
+  }
+  window.addEventListener('resize', function(){
+    if(S.map) S.map.resize();
+  });
+
+  function renderRoot(){
+    var roots = S.model.roots;
+    if(S.rootIdx >= roots.length) S.rootIdx = roots.length - 1;
+    var g = roots[S.rootIdx];
+    var cur = L.groupWater(g);
+    var decided = S.decisions.has(g.id);
+    var list = roots.map(function(x, i){
+      var w = S.decisions.get(x.id);
+      return '<div class="item' + (i === S.rootIdx ? ' on' : '') +
+        '" data-act="root-pick" data-arg="' + esc(x.id) + '">' +
+        '<span class="nm">' + esc(x.name || x.id) + '</span>' +
+        '<span class="lv">' + esc(x.artificial ? '运河' : '干流') + '</span>' +
+        '<span class="pill ' + (w ? 'done' : '') + '">' + (w || '待定') + '</span></div>';
+    }).join('');
+    pane.innerHTML =
+      '<div class="kicker">第一轮 · 无父河逐条定水量</div>' +
+      '<div class="bar"><i style="width:' + (S.decisions.size / roots.length * 100).toFixed(1) + '%"></i></div>' +
+      '<div class="grid"><div class="card">' +
+      '<div class="kicker">第 ' + (S.rootIdx + 1) + ' / ' + roots.length + ' 条' + (decided ? ' · 已定 ' + cur.value : ' · 未定') + '</div>' +
+      '<h2 class="rname">' + esc(g.name || g.id) + '</h2>' +
+      '<div class="meta"><span class="tag' + (g.artificial ? ' canal' : '') + '">' + esc(g.label) + '</span>' +
+      '<code>' + esc(g.id) + '</code> · 共 <b>' + g.segments.length + '</b> 段 · 打开时水量 <b>' + esc(S.original[g.segments[0].id].water) + '</b></div>' +
+      '<div class="meta">' + g.segments.map(function(s){
+        return esc(s.section || '第' + (g.segments.indexOf(s) + 1) + '段') + ' ' + esc(s.id) + ' → <b>' + s.water + '</b>';
+      }).join('　') + '</div>' +
+      '<div class="wrow">' + wbtns(cur.value, 'root-water', g.id) + '</div>' +
+      '<div class="hint">水量只决定线宽，不代表等级。等级只回答「我是谁的支流」。这条河每段的当前水量是 <b>' +
+        (cur.uniform ? cur.value : cur.min + '–' + cur.max) + '</b>，选定后整条河统一。</div>' +
+      '<div class="actions">' +
+      '<button class="act" data-act="root-prev"' + (S.rootIdx === 0 ? ' disabled' : '') + '>← 上一条</button>' +
+      '<button class="act" data-act="root-next"' + (S.rootIdx === roots.length - 1 ? ' disabled' : '') + '>下一条 →</button>' +
+      '<button class="act primary" data-act="root-auto">生成初始数据并进入第二轮</button>' +
+      '</div></div><div><div class="mapwrap">' + mapbar() +
+      '<canvas id="map"></canvas>' + legend() + '</div>' +
+      '<div class="toolbar" style="margin-top:12px"><b style="font-size:13px">无父河清单</b>' +
+      '<span class="pill">' + roots.filter(function(x){return x.artificial;}).length + ' 条运河</span></div>' +
+      '<div class="listbox">' + list + '</div>' +
+      '<div class="toolbar" style="margin-top:12px"><label class="meta">每级递减 ' +
+      '<select id="step"><option value="1"' + (S.step === 1 ? ' selected' : '') + '>1（推荐）</option>' +
+      '<option value="2"' + (S.step === 2 ? ' selected' : '') + '>2</option>' +
+      '<option value="3"' + (S.step === 3 ? ' selected' : '') + '>3</option></select></label>' +
+      '<label class="meta">最低 <select id="floor"><option value="1">1</option><option value="2"' + (S.floor === 2 ? ' selected' : '') + '>2</option></select></label></div>' +
+      '</div></div>';
+    bindSelects();
+  }
+  function bindSelects(){
+    var st = document.getElementById('step'), fl = document.getElementById('floor');
+    if(st) st.addEventListener('change', function(){ S.step = Number(st.value); });
+    if(fl) fl.addEventListener('change', function(){ S.floor = Number(fl.value); });
+  }
+
+  function expected(g){
+    if(g.level === 0) return S.decisions.get(g.id) || g.segments[0].water;
+    var p = S.model.groups.get(g.parentRiver);
+    if(!p) return g.segments[0].water;
+    return Math.max(S.floor, L.clampWater(p.segments[0].water) - S.step);
+  }
+  function deviations(g){
+    var e = expected(g);
+    return g.segments.filter(function(s){ return L.clampWater(s.water) !== e; }).map(function(s){ return s.id; });
+  }
+  function viewList(){
+    var q = S.query.trim().toLowerCase();
+    return S.model.list.filter(function(g){
+      if(S.filter === 'dev' && !deviations(g).length) return false;
+      if(S.filter === 'unseen' && S.reviewed.has(g.id)) return false;
+      if(S.filter === 'canal' && !g.artificial) return false;
+      if(S.filter === 'dry' && (g.artificial || g.level !== 0)) return false;
+      if(S.filter === 'trib' && (g.artificial || g.level === 0)) return false;
+      if(q && (g.name || '').toLowerCase().indexOf(q) < 0 && g.id.toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+  }
+  function renderReview(){
+    var list = viewList();
+    if(S.reviewIdx >= list.length) S.reviewIdx = Math.max(0, list.length - 1);
+    var g = list[S.reviewIdx];
+    if(!g){
+      pane.innerHTML = '<div class="card none">没有符合条件的河。试试清除搜索或切换筛选。</div>' +
+        '<div class="actions"><button class="act" data-act="filter" data-arg="all">显示全部</button></div>';
+      return;
+    }
+    var e = expected(g);
+    var dev = deviations(g);
+    var p = g.parentRiver ? S.model.groups.get(g.parentRiver) : null;
+    var itemHtml = list.map(function(x, i){
+      var d = deviations(x).length;
+      return '<div class="item' + (i === S.reviewIdx ? ' on' : '') + '" data-act="review-pick" data-arg="' + esc(x.id) + '">' +
+        '<span class="nm">' + esc(x.name || x.id) + '</span>' +
+        '<span class="lv">' + esc(x.label) + '</span>' +
+        (d ? '<span class="pill dev">差 ' + d + '</span>' : '') +
+        (S.reviewed.has(x.id) ? '<span class="pill done">看过</span>' : '') +
+        '<span class="pill w">' + (L.groupWater(x).uniform ? x.segments[0].water : '混') + '</span></div>';
+    }).join('');
+    var segHtml = g.segments.map(function(s, i){
+      var sel = S.selectedSeg === s.id;
+      var delta = L.clampWater(s.water) - e;
+      return '<div class="seg' + (sel ? ' sel' : '') + '" data-act="seg-select" data-arg="' + esc(s.id) + '">' +
+        '<span class="sid">' + esc(s.id) + '</span>' +
+        '<span class="sname">' + esc(s.section || ('第 ' + (i + 1) + ' 段')) + '</span>' +
+        (delta ? '<span class="delta">Δ' + (delta > 0 ? '+' : '') + delta + '</span>' : '') +
+        '<span>' + wbtns(L.clampWater(s.water), 'review-seg-water', s.id, true) + '</span></div>';
+    }).join('');
+    pane.innerHTML =
+      '<div class="kicker">第二轮 · 逐河复核水量差距</div>' +
+      '<div class="bar"><i style="width:' + (S.reviewed.size / S.model.riverCount * 100).toFixed(1) + '%"></i></div>' +
+      '<div class="grid"><div class="card">' +
+      '<div class="kicker">第 ' + (S.reviewIdx + 1) + ' / ' + list.length + ' 条' + (S.reviewed.has(g.id) ? ' · 已看过' : '') + '</div>' +
+      '<h2 class="rname">' + esc(g.name || g.id) + '</h2>' +
+      '<div class="meta"><span class="tag' + (g.artificial ? ' canal' : '') + '">' + esc(g.label) + '</span>' +
+      '<code>' + esc(g.id) + '</code> · ' + g.segments.length + ' 段 · 当前 ' +
+      (L.groupWater(g).uniform ? '<b>' + g.segments[0].water + '</b>' : '<b>' + L.groupWater(g).min + '–' + L.groupWater(g).max + '</b>') + '</div>' +
+      '<div class="meta">' + (p
+        ? '父级 <b>' + esc(p.name || p.id) + '</b>（' + L.clampWater(p.segments[0].water) + '） − ' + S.step +
+          ' → 建议 <b>' + e + '</b> ' + esc(L.WATER_LABEL[e])
+        : '无父级 · 第一轮人工定为 <b>' + e + '</b> ' + esc(L.WATER_LABEL[e])) + '</div>' +
+      (dev.length ? '<div class="hint">有 <b>' + dev.length + '</b> 段与建议值不同。差值是用来提醒你重新衡量，不是必须消除。</div>'
+                  : '<div class="hint">全河与建议一致。若觉得「每低一级就减 1」太整齐，可以直接改。</div>') +
+      '<div class="kicker" style="margin-top:18px">逐段水量' + (S.selectedSeg ? ' · 已选 ' + esc(S.selectedSeg) : '') + '</div>' +
+      segHtml +
+      '<div class="actions">' +
+      '<button class="act" data-act="review-suggest">全河设为建议 ' + e + '</button>' +
+      '<button class="act" data-act="review-all" data-w="0">全河统一…</button>' +
+      '<button class="act" data-act="review-prev"' + (S.reviewIdx === 0 ? ' disabled' : '') + '>← 上一条</button>' +
+      '<button class="act primary" data-act="review-next">看过了 · 下一条 →</button>' +
+      '</div></div>' +
+      '<div><div class="mapwrap">' + mapbar() +
+      '<canvas id="map"></canvas>' + legend() + '</div>' +
+      '<div class="toolbar" style="margin-top:12px">' +
+      '<input type="search" id="q" placeholder="搜河名 / id" value="' + esc(S.query) + '">' +
+      '<button class="act" data-act="filter" data-arg="all"' + (S.filter === 'all' ? ' disabled' : '') + '>全部</button>' +
+      '<button class="act" data-act="filter" data-arg="dev"' + (S.filter === 'dev' ? ' disabled' : '') + '>有偏差</button>' +
+      '<button class="act" data-act="filter" data-arg="unseen"' + (S.filter === 'unseen' ? ' disabled' : '') + '>未看</button>' +
+      '<button class="act" data-act="filter" data-arg="dry"' + (S.filter === 'dry' ? ' disabled' : '') + '>干流</button>' +
+      '<button class="act" data-act="filter" data-arg="canal"' + (S.filter === 'canal' ? ' disabled' : '') + '>运河</button>' +
+      '<button class="act" data-act="filter" data-arg="trib"' + (S.filter === 'trib' ? ' disabled' : '') + '>支流</button>' +
+      '</div><div class="listbox">' + itemHtml + '</div></div></div>';
+    var q = document.getElementById('q');
+    q.addEventListener('input', function(){
+      S.query = q.value; S.reviewIdx = 0; renderReview();
+      var nq = document.getElementById('q'); if(nq){ nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); }
+    });
+  }
+
+  function renderSave(){
+    var diff = L.diffWater(S.original, L.snapshotWater(S.data));
+    var dist = L.distribution(S.model);
+    var rows = diff.slice(0, 80).map(function(d){
+      var g = S.model.groups.get(d.river);
+      return '<tr><td>' + esc(d.name || (g && g.name) || d.river) + '</td><td>' + esc(d.section || d.id) +
+        '</td><td>' + esc(g ? g.label : '') + '</td><td>' + (d.old == null ? '—' : d.old) +
+        ' → <b>' + d.now + '</b></td></tr>';
+    }).join('');
+    pane.innerHTML =
+      '<div class="kicker">第三步 · 检查结果并写回</div>' +
+      '<div class="sum">' + [1,2,3,4,5].map(function(n){
+        return '<div><b>' + dist[n] + '</b><span>' + n + ' · ' + L.WATER_LABEL[n] + '</span></div>';
+      }).join('') + '</div>' +
+      '<div class="card"><div class="meta">共 <b>' + S.model.riverCount + '</b> 条河 / <b>' + S.model.segmentCount +
+      '</b> 段；相对打开时改动 <b>' + diff.length + '</b> 段。第一轮已定 <b>' + S.decisions.size + '</b> / ' + S.model.roots.length +
+      ' 条，第二轮已看 <b>' + S.reviewed.size + '</b> / ' + S.model.riverCount + ' 条。</div>' +
+      (S.malformedWarn() || '') +
+      '<div class="actions">' +
+      '<button class="act primary" data-act="save"' + (!S.dirty ? ' disabled' : '') + '>' +
+        (S.mode === 'server' ? '写回 river_segments.json' : '下载 JSON') + '</button>' +
+      '<button class="act" data-act="reset">重置为打开时水量</button>' +
+      '<button class="act" data-act="regen">重新生成初始数据</button>' +
+      '<button class="act" data-act="tab" data-arg="root">← 回第一轮</button>' +
+      '</div>' +
+      (S.result ? '<div class="hint">' + esc(S.result) + '</div>' : '') +
+      '<div class="kicker" style="margin-top:20px">改动明细' + (diff.length > 80 ? '（前 80 段）' : '') + '</div>' +
+      (diff.length ? '<div class="change"><table><thead><tr><th>河名</th><th>段</th><th>类型</th><th>水量</th></tr></thead><tbody>' +
+        rows + '</tbody></table></div>' : '<div class="none">尚未改动水量。</div>') +
+      '</div>';
+  }
+  S.malformedWarn = function(){
+    var n = S.model.malformedParent.length;
+    return n ? '<div class="hint">注意：有 <b>' + n + '</b> 段的 <code>parent</code> 字段缺少河引用；本工具按 links 推导父河，不会改动这些字段。</div>' : '';
+  };
+
+  function genInitial(){
+    if(S.initial && !confirm('重新生成会覆盖第二轮里的人工微调，确定吗？')) return;
+    var undecided = S.model.roots.filter(function(g){ return !S.decisions.has(g.id); });
+    if(undecided.length){
+      if(!confirm('还有 ' + undecided.length + ' 条无父河没定水量，将沿用它们当前水量。继续吗？')) return;
+    }
+    undecided.forEach(function(g){ S.decisions.set(g.id, L.groupWater(g).value); });
+    S.lastProp = L.propagate(S.model, { step:S.step, floor:S.floor });
+    S.initial = true; S.dirty = true; S.saved = false; S.result = null;
+    S.reviewed.clear(); S.reviewIdx = 0; S.selectedSeg = null; S.phase = 'review';
+    render();
+  }
+
+  function nextRoot(){
+    if(S.rootIdx < S.model.roots.length - 1) S.rootIdx++;
+    render();
+  }
+  function nextReview(){
+    var list = viewList();
+    var g = list[S.reviewIdx];
+    if(g) S.reviewed.add(g.id);
+    if(S.reviewIdx < list.length - 1) S.reviewIdx++;
+    S.selectedSeg = null;
+    S.dirty = true; S.saved = false;
+    render();
+  }
+
+  async function save(){
+    try{
+      if(shapeOf(S.data) !== S.shape) throw new Error('检测到水量以外的字段被改动，已停止写回');
+      var payload = JSON.parse(JSON.stringify(S.data));
+      payload.exportedAt = new Date().toISOString();
+      if(S.mode === 'server'){
+        var r = await fetch('/api/save', {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
+        });
+        var j = await r.json();
+        if(!j.ok) throw new Error(j.error || '保存失败');
+        S.result = '已写回：' + j.segments + ' 段 / ' + j.rivers + ' 条河，时间 ' + j.at;
+      }else{
+        var blob = new Blob([JSON.stringify(payload, null, 1)], {type:'application/json'});
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = 'river_segments.json';
+        document.body.appendChild(a); a.click(); a.remove();
+        URL.revokeObjectURL(a.href);
+        S.result = '已下载 river_segments.json，请替换 data/map/rivers/ 下的同名文件。';
+      }
+      S.saved = true; S.dirty = false;
+      render();
+    }catch(e){ S.result = '写回失败：' + (e && e.message || e); S.saved = false; render(); }
+  }
+
+  function resetWater(){
+    if(!confirm('放弃本次所有水量修改，恢复到打开时的数值？')) return;
+    Object.keys(S.original).forEach(function(id){
+      var s = S.model.bySeg.get(id);
+      if(s) s.water = S.original[id].water;
+    });
+    S.decisions.clear(); S.reviewed.clear(); S.initial = false;
+    S.dirty = false; S.saved = false; S.result = null; S.selectedSeg = null;
+    render();
+  }
+
+  document.addEventListener('click', function(e){
+    var b = e.target && e.target.closest ? e.target.closest('[data-act]') : null;
+    if(!b || b.disabled) return;
+    var act = b.dataset.act, arg = b.dataset.arg, w = Number(b.dataset.w);
+    if(act === 'tab'){ S.phase = arg; render(); return; }
+    if(!S.model) return;
+    var g;
+    switch(act){
+      case 'root-water':
+        S.decisions.set(arg, w); S.model.groups.get(arg).segments.forEach(function(s){ s.water = w; });
+        S.dirty = true; S.saved = false; render(); break;
+      case 'root-pick':
+        S.rootIdx = S.model.roots.findIndex(function(x){ return x.id === arg; }); render(); break;
+      case 'root-prev': S.rootIdx--; render(); break;
+      case 'root-next': nextRoot(); break;
+      case 'root-auto': genInitial(false); break;
+      case 'filter': S.filter = arg; S.reviewIdx = 0; render(); break;
+      case 'map-fit': if(S.map) S.map.fit(); break;
+      case 'map-locate': if(S.map) S.map.locate(); break;
+      case 'review-pick':
+        S.reviewIdx = viewList().findIndex(function(x){ return x.id === arg; });
+        S.selectedSeg = null; render(); break;
+      case 'review-prev': S.reviewIdx--; S.selectedSeg = null; render(); break;
+      case 'review-next': nextReview(); break;
+      case 'review-suggest':
+        g = viewList()[S.reviewIdx]; if(!g) return;
+        L.setGroupWater(g, expected(g)); S.dirty = true; S.saved = false; render(); break;
+      case 'review-all':
+        g = viewList()[S.reviewIdx]; if(!g) return;
+        var cur = L.groupWater(g).value;
+        var val = prompt('把「' + (g.name || g.id) + '」全部段设为水量 1–5：', cur);
+        if(val === null) return;
+        L.setGroupWater(g, L.clampWater(val)); S.dirty = true; S.saved = false; render(); break;
+      case 'review-seg-water':
+        L.setSegmentWater(S.model, arg, w); S.selectedSeg = arg;
+        S.dirty = true; S.saved = false; render(); break;
+      case 'seg-select': S.selectedSeg = arg; render(); break;
+      case 'save': save(); break;
+      case 'reset': resetWater(); break;
+      case 'regen': genInitial(); break;
+    }
+  });
+
+  document.addEventListener('keydown', function(e){
+    var t = document.activeElement && document.activeElement.tagName;
+    if(t && /INPUT|SELECT|TEXTAREA/.test(t)) return;
+    if(!S.model) return;
+    if(e.key >= '1' && e.key <= '5'){
+      var n = Number(e.key);
+      if(S.phase === 'root'){
+        var r = S.model.roots[S.rootIdx];
+        if(r) document.querySelector('[data-act="root-water"][data-w="' + n + '"]').click();
+      }else if(S.phase === 'review'){
+        var g = viewList()[S.reviewIdx];
+        if(!g) return;
+        if(S.selectedSeg) L.setSegmentWater(S.model, S.selectedSeg, n);
+        else L.setGroupWater(g, n);
+        S.dirty = true; S.saved = false; render();
+      }
+      e.preventDefault();
+    }else if(e.key === 'Enter'){
+      if(S.phase === 'root') nextRoot();
+      else if(S.phase === 'review') nextReview();
+      e.preventDefault();
+    }else if(e.key === 'ArrowLeft'){
+      if(S.phase === 'root' && S.rootIdx > 0){ S.rootIdx--; render(); }
+      else if(S.phase === 'review' && S.reviewIdx > 0){ S.reviewIdx--; render(); }
+      e.preventDefault();
+    }else if(e.key === 'ArrowRight'){
+      if(S.phase === 'root' && S.rootIdx < S.model.roots.length - 1){ S.rootIdx++; render(); }
+      else if(S.phase === 'review') nextReview();
+      e.preventDefault();
+    }
+  });
+
+  boot();
+})();
+</script>
+</body>
+</html>

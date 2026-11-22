@@ -1,0 +1,21 @@
+id map       : 8192x7660 unique=30
+file         : src\ZhanGuo.Game\assets\map\nation_id_8192.png.bin
+edge pixels  : 90182
+polyline px  : 102871
+precision    : 70.88%  (min 97%)
+recall       : 98.22%  (min 95%)
+
+worst lines (off-edge fraction):
+  line#28   nat=[0, 2]     off-edge= 63.2%  px=19     bad=12
+  line#53   nat=[0, 5]     off-edge= 57.9%  px=19     bad=11
+  line#107  nat=[0, 7]     off-edge= 52.4%  px=21     bad=11
+  line#130  nat=[3, 12]    off-edge= 52.3%  px=348    bad=182
+  line#122  nat=[1, 8]     off-edge= 51.0%  px=602    bad=307
+  line#29   nat=[4, 22]    off-edge= 50.2%  px=510    bad=256
+  line#101  nat=[0, 7]     off-edge= 50.1%  px=2227   bad=1115
+  line#11   nat=[0, 6]     off-edge= 50.0%  px=102    bad=51
+  line#153  nat=[5, 9]     off-edge= 49.9%  px=2319   bad=1158
+  line#13   nat=[0, 6]     off-edge= 49.3%  px=3435   bad=1693
+lines off-edge >30%: 60/184
+
+RESULT: FAIL  (1.4s)

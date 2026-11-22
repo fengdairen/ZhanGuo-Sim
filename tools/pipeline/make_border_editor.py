@@ -199,7 +199,7 @@ TPL = r"""<!DOCTYPE html>
   <label><input type="checkbox" id="lFill" checked>疆域填充<input type="range" id="aFill" min="0" max="100" value="100"><span class="pc" id="pFill">100</span></label>
   <label><input type="checkbox" id="lCity" checked>城邑<input type="range" id="aCity" min="0" max="100" value="100"><span class="pc" id="pCity">100</span></label>
   <label><input type="checkbox" id="lFace">面（平面划分）</label>
-  <label title="开（默认）：河流/海岸/湖泽参与切面——它们既能给开口链封口，也会把穿过地块的河切成两半；关：只按边界线切（注意：端点落在河上的开口链会闭不上）"><input type="checkbox" id="lSliceWater" checked>水系切面</label>
+  <label title="关（默认）：只有你用「沿水系」画过的河段才算边界，没画过的河不切地块；开：河流/海岸/湖泽全部参与切面（旧行为，会把横穿的河也算成边界）"><input type="checkbox" id="lSliceWater">水系全参与切面</label>
   <label><input type="checkbox" id="lName" checked>城名</label>
 </div>
 
@@ -257,9 +257,9 @@ const S = {
   scale:0.15, tx:0, ty:0, drag:null, box:null, cursor:null,
   draft:null, drawTarget:null,
   riverAnchor:null, riverHover:null, strict:false, layersOpen:false,
-  // 水系参与切面：默认开。现在的边界线大多是"端点落在河上"的开口链，
-  // 靠河把口子封上；关掉的话这些链闭不成面（实测 21 个认领只剩 7 个落点）。
-  sliceByWater:true
+  // 水系是否参与切面：默认关——只有你用「沿水系」画过的河段才算边界，
+  // 没画过的河不切地块（这正是"沿水系"存在的意义）。老存档迁移时会临时打开一次。
+  sliceByWater:false
 };
 
 // ---- 使用习惯：图层开关 / 透明度 / 严格闭环 / 图层面板是否展开，记在本机 ----
@@ -1332,7 +1332,7 @@ cv.addEventListener('pointerdown', e => {
     const f = faceAt(wx, wy);
     if (!f){
       log('生成地块失败：这里没有闭合面', { x: Math.round(wx), y: Math.round(wy), 面数: (FACES || []).length });
-      toast('这里没有闭合的面：可能还有缺口，先把边界线补齐');
+      toast('这里没有闭合的面。要么先框选围着这块地的边界线再按 5，要么把缺口用「沿水系」补上');
       return;
     }
     createParcelFromFace(f);
@@ -2041,6 +2041,7 @@ async function pushSave(){
         (c.seed && x.seed && Math.hypot(x.seed[0] - c.seed[0], x.seed[1] - c.seed[1]) < 1));
       if (!dup) outClaims.push(Object.assign({}, c));
     }
+    claims = outClaims;          // 内存也同步：迁移写回的几何下一轮就能直接用
     const body = JSON.stringify({version:2, canvas:[W,H], edges, claims: outClaims});   // nations 单独存 nations.json
     try{
       await fetch('/api/nations/save', {method:'POST', headers:{'Content-Type':'application/json'},

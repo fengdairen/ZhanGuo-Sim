@@ -361,6 +361,60 @@ check(!!api.S.draft.end, '终点应吸附到河上');
   check(res2.absorbed.indexOf('q21') >= 0, '部分相交的邻居应被吸收');
 }
 
-console.log('PASS  国界绘制器：补全/闭环/内外判定/悬空报错/归属应用/拖点重算');
+// ---- 16) 沿河取段：点河上两点，直接得到这段河道（不经过寻路） ----
+{
+  api.setVector({ sea:[], lakes:[], coasts:[], rivers:[[4.0, 100,600, 300,600, 500,650, 700,650, 900,700]] });
+  api.setEdges([]);
+  const a = api.hitRiverPoint(500, 650, 6);      // 落在一个顶点上
+  const b = api.hitRiverPoint(900, 700, 6);      // 落在末顶点上
+  check(!!a && !!b, '沿河取段：没命中河道');
+  const e = api.makeRiverEdge(a, b);
+  check(!!e, '沿河取段：没生成边');
+  check(e.pts.length === 3, '河段点数不对：' + e.pts.length);
+  check(e.pts[0][0] === 500 && e.pts[0][1] === 650, '河段起点不对：' + JSON.stringify(e.pts[0]));
+  check(e.pts[2][0] === 900 && e.pts[2][1] === 700, '河段终点不对：' + JSON.stringify(e.pts[2]));
+  check(e.src && e.src.ri === 0, '没有记录取自哪条河');
+  check(e.ends.length === 2 && e.ends[0].kind === 'river', '端点没有标成河');
+  const rev = api.makeRiverEdge(b, a);
+  check(rev.pts[0][0] === 900 && rev.pts[2][0] === 500, '反向取段没有反转');
+  // 编号按"现有最大号 + 1"，所以要先入列表再取下一段
+  api.setEdges([e]);
+  const e2 = api.makeRiverEdge(a, b);
+  check(e.id !== e2.id, '两次取段应拿到不同编号');
+  api.setEdges([]);
+}
+
+// ---- 17) 严格闭环：四条沿河边首尾相接，不用水系找路也能成环 ----
+{
+  api.setVector({ sea:[], lakes:[], coasts:[], rivers:[
+    [3, 100,100, 900,100],
+    [3, 900,100, 900,900],
+    [3, 900,900, 100,900],
+    [3, 100,900, 100,100]
+  ] });
+  const whole = ri => {
+    const pts = api.riverPts(ri);
+    return api.makeRiverEdge(
+      { ri, seg:0, t:0, pt:pts[0] },
+      { ri, seg:pts.length-2, t:1, pt:pts[pts.length-1] });
+  };
+  const E = [whole(0), whole(1), whole(2), whole(3)];
+  // makeRiverEdge 的编号是"现有最大号 + 1"，连续造四条会重号；测试里手动区分
+  E.forEach((x, i) => { x.id = 'b' + (i + 1); });
+  api.setEdges(E);
+  api.S.strict = true;
+  const rr = api.buildRealm(E.map(x => x.id));
+  check(!rr.error, '严格闭环应当成功：' + rr.error);
+  check(Math.abs(rr.area - 800*800) / (800*800) < 0.01, '严格闭环面积不对：' + Math.round(rr.area));
+
+  // 拉开 60px（超过 24px 容差），严格模式应当直接报缺口，而不是悄悄找路补上
+  E[1].pts = E[1].pts.map((p, i) => i === 0 ? [p[0] + 60, p[1]] : p);
+  api.setEdges(E);
+  const bad2 = api.buildRealm(E.map(x => x.id));
+  check(!!bad2.error, '严格模式下有缺口必须报错');
+  api.S.strict = false;
+}
+
+console.log('PASS  国界绘制器：补全/闭环/内外判定/悬空报错/归属应用/拖点重算/沿河取段');
   process.exit(0);
 })().catch(e => { console.error('FAIL: ' + e.message); process.exit(1); });

@@ -155,6 +155,7 @@ TPL = r"""<!DOCTYPE html>
 <div id="rail" class="panel">
   <button class="mode on" data-m="sel" title="选择 / 拖动 / 框选">选择</button>
   <button class="mode" data-m="draw" title="普通边界线：起止点必须落在海岸/河流/湖泊/其他边界线上">画边界</button>
+  <button class="mode" data-m="river" title="沿河取段：在河上点两点，这段河道直接成为边界线（不再靠寻路猜）">沿河</button>
   <button class="mode" data-m="loop" title="闭环边界线：首尾自己咬上，端点不受水系约束">闭环</button>
   <button class="mode" data-m="claim" title="点一个面，把它归给当前国家">填色</button>
 </div>
@@ -167,6 +168,10 @@ TPL = r"""<!DOCTYPE html>
   <button id="bUndo" title="Ctrl+Z">撤销</button>
   <button id="bRedo">重做</button>
   <button id="bRealm" disabled>生成疆域</button>
+  <label style="display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap"
+         title="开：只用选中的边界线闭合，缺口 >2px 直接报错；关：允许沿水系自动找路补全">
+    <input type="checkbox" id="bStrict">严格闭环
+  </label>
   <span id="claimBar" style="display:none;align-items:center;gap:6px">
     <select id="claimNation" title="填给哪个国家"></select>
     <input id="claimFaction" placeholder="地方（可空）" style="width:110px">
@@ -242,7 +247,8 @@ const S = {
   layers:{sea:1,lake:1,mount:1,coast:1,river:1,edge:1,fill:1,city:1,region:1,name:1,face:0},
   V:{sea:[],rivers:[],lakes:[],coasts:[]},
   scale:0.15, tx:0, ty:0, drag:null, box:null, cursor:null,
-  draft:null, drawTarget:null
+  draft:null, drawTarget:null,
+  riverAnchor:null, riverHover:null, strict:false
 };
 
 const cv = document.getElementById('cv');
@@ -422,6 +428,76 @@ function snapTarget(wx, wy, tolPx, excludeEdgeId){
   return best;
 }
 
+/* ================= 沿河取段 =================
+   目的：地块的边直接取一段河道，而不是"点几个点 → 让算法沿着水系自己找路"。
+   寻路结果不唯一（同级分支/绕行都可能），用户要的那块地未必被生成出来。
+   取段是确定的：你点了河的哪两点，边就是这两点之间那段河道（含中间所有采样点）。 */
+function riverPts(ri){ return flatToPts(S.V.rivers[ri].slice(1)); }
+
+// 命中最近的河道位置：{ri, seg, t, pt, d}，seg = 段序号（第 seg 点到第 seg+1 点之间）
+function hitRiverPoint(wx, wy, tolPx){
+  const tol = (tolPx || 16) / S.scale;
+  let best = null;
+  for (let ri = 0; ri < S.V.rivers.length; ri++){
+    const pts = riverPts(ri);
+    if (pts.length < 2) continue;
+    const bb = bboxOf(pts);
+    if (wx < bb[0]-tol || wx > bb[2]+tol || wy < bb[1]-tol || wy > bb[3]+tol) continue;
+    for (let i = 0; i + 1 < pts.length; i++){
+      const [x1,y1] = pts[i], [x2,y2] = pts[i+1];
+      const dx = x2-x1, dy = y2-y1, L2 = dx*dx + dy*dy;
+      if (!L2) continue;
+      let t = ((wx-x1)*dx + (wy-y1)*dy) / L2;
+      t = Math.max(0, Math.min(1, t));
+      const px = x1 + t*dx, py = y1 + t*dy;
+      const d = Math.hypot(px-wx, py-wy);
+      if (d <= tol && (!best || d < best.d)) best = { ri, seg:i, t, pt:[px, py], d };
+    }
+  }
+  return best;
+}
+
+// A → B 方向的切片（假定 A 在 B 之前）
+function riverForward(A, B){
+  const pts = riverPts(A.ri);
+  const out = [A.pt.slice()];
+  for (let i = A.seg + 1; i <= B.seg && i < pts.length; i++) out.push(pts[i].slice());
+  out.push(B.pt.slice());
+  const ded = [];
+  for (const p of out){
+    const q = ded[ded.length-1];
+    if (q && Math.hypot(q[0]-p[0], q[1]-p[1]) < 0.01) continue;
+    ded.push(p);
+  }
+  return ded;
+}
+
+// 取 a → b 的河段（自动判断方向），返回点列；同一条河才有效
+function riverSlice(a, b){
+  if (!a || !b || a.ri !== b.ri) return null;
+  const fwd = (a.seg < b.seg) || (a.seg === b.seg && a.t <= b.t);
+  const pts = fwd ? riverForward(a, b) : riverForward(b, a).reverse();
+  return pts.length >= 2 ? pts : null;
+}
+
+// 生成一条"沿河"边界线；src 记下取自哪条河、哪两处，河道数据变了可以重取
+function makeRiverEdge(a, b){
+  const pts = riverSlice(a, b);
+  if (!pts) return null;
+  const fwd = (a.seg < b.seg) || (a.seg === b.seg && a.t <= b.t);
+  const from = fwd ? a : b, to = fwd ? b : a;
+  return {
+    id: nextEdgeId(),
+    pts,
+    ends: [
+      { kind:'river', id:'r'+from.ri, idx:from.seg, x:pts[0][0], y:pts[0][1] },
+      { kind:'river', id:'r'+to.ri,   idx:to.seg,   x:pts[pts.length-1][0], y:pts[pts.length-1][1] }
+    ],
+    src: { type:'river', ri:a.ri,
+           a:{ seg:+a.seg, t:+a.t.toFixed(4) }, b:{ seg:+b.seg, t:+b.t.toFixed(4) } }
+  };
+}
+
 /* ================= 疆域生成 =================
    1) 选中的边界线两两比较端点；
    2) 端点之间用网络最短路补全（缺口靠海岸/河流/湖泊）；
@@ -433,22 +509,34 @@ function buildRealm(edgeIds){
   for (const e of sel){ extra.push(e.pts[0]); extra.push(e.pts[e.pts.length-1]); }
   // 只有"单线闭环"才把这条线排除在外（否则补线就是它自己）；
   // 多线成环时必须保留它们的几何，否则端点落在另一条选中线中间就断开了
-  NET = buildNet(extra, sel.length === 1 ? new Set([sel[0].id]) : new Set());
+  // 严格闭环：不建水网、不寻路，缺口靠"端点重合"判定（见下面的 STRICT_TOL）
+  NET = S.strict ? { nodes:[], adj:[], idx:()=>-1 }
+                 : buildNet(extra, sel.length === 1 ? new Set([sel[0].id]) : new Set());
 
   // 端点节点集
   const ends = [];
   for (const e of sel){
     const a = e.pts[0], b = e.pts[e.pts.length-1];
-    ends.push({edge:e.id, side:0, pt:a, node:NET.idx(a)});
-    ends.push({edge:e.id, side:1, pt:b, node:NET.idx(b)});
+    ends.push({edge:e.id, side:0, pt:a, node: S.strict ? -1 : NET.idx(a)});
+    ends.push({edge:e.id, side:1, pt:b, node: S.strict ? -1 : NET.idx(b)});
   }
   // 端点两两最短路（不同边界线之间；同一线两端=闭环路径）
   const n = ends.length;
   const W = [], P = [];
   for (let i=0;i<n;i++){ W.push(new Array(n).fill(Infinity)); P.push(new Array(n).fill(null)); }
+  const STRICT_TOL = 24;   // 严格模式：允许 ≤24 世界 px 的缺口，用直线接上，不沿水系绕路
   for (let i=0;i<n;i++){
     for (let j=i+1;j<n;j++){
       if (ends[i].edge === ends[j].edge && sel.length > 1) continue;
+      if (S.strict){
+        const d = Math.hypot(ends[i].pt[0]-ends[j].pt[0], ends[i].pt[1]-ends[j].pt[1]);
+        if (d <= STRICT_TOL){
+          W[i][j] = W[j][i] = d;
+          P[i][j] = [ends[i].pt, ends[j].pt];
+          P[j][i] = [ends[j].pt, ends[i].pt];
+        }
+        continue;
+      }
       const r = dijkstra(ends[i].node, ends[j].node);
       if (r){ W[i][j] = W[j][i] = r.len; P[i][j] = r.pts; P[j][i] = r.pts.slice().reverse(); }
     }
@@ -762,6 +850,40 @@ function draw(){
     }
   }
 
+  // 沿河取段：高亮悬停的河道 + 已落脚点 + 待取段预览
+  if (S.mode === 'river' && (S.riverHover || S.riverAnchor)){
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    const strokeRiver = (ri, color, width) => {
+      const pts = riverPts(ri);
+      if (pts.length < 2) return;
+      ctx.beginPath();
+      for (let i=0;i<pts.length;i++){
+        const [sx,sy] = w2s(pts[i][0], pts[i][1]);
+        i ? ctx.lineTo(sx,sy) : ctx.moveTo(sx,sy);
+      }
+      ctx.strokeStyle = color; ctx.lineWidth = width;
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
+    };
+    if (S.riverHover) strokeRiver(S.riverHover.ri, 'rgba(211,84,0,.30)', 8);
+    if (S.riverAnchor){
+      const [ax,ay] = w2s(S.riverAnchor.pt[0], S.riverAnchor.pt[1]);
+      ctx.beginPath(); ctx.arc(ax,ay,5,0,6.283);
+      ctx.fillStyle = '#d35400'; ctx.fill();
+      if (S.riverHover && S.riverHover.ri === S.riverAnchor.ri){
+        const seg = riverSlice(S.riverAnchor, S.riverHover);
+        if (seg && seg.length > 1){
+          ctx.beginPath();
+          for (let i=0;i<seg.length;i++){
+            const [sx,sy] = w2s(seg[i][0], seg[i][1]);
+            i ? ctx.lineTo(sx,sy) : ctx.moveTo(sx,sy);
+          }
+          ctx.strokeStyle = 'rgba(211,84,0,.95)'; ctx.lineWidth = 4;
+          ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
+        }
+      }
+    }
+  }
+
   // 草稿线：已确定的顶点连线 + 光标预览
   if (S.draft && S.draft.pts.length){
     ctx.beginPath();
@@ -1033,6 +1155,27 @@ cv.addEventListener('pointerdown', e => {
     return;
   }
 
+  if (S.mode === 'river'){
+    const hit = hitRiverPoint(wx, wy, 16);
+    if (!hit){ toast('没点到河：请点在河道上'); return; }
+    if (!S.riverAnchor){ S.riverAnchor = hit; draw(); return; }
+    if (hit.ri !== S.riverAnchor.ri){
+      toast('两次点击要在同一条河上；跨河请分两次取段，端点会自动焊在一起');
+      return;
+    }
+    const e = makeRiverEdge(S.riverAnchor, hit);
+    if (!e){ toast('两点几乎重合，没有生成'); return; }
+    snap();
+    edges.push(e);
+    S.riverAnchor = null;
+    S.selEdge = new Set([e.id]); S.selRealm = null;
+    FACES = null; facesReady = false;          // 边变了，平面划分要重算
+    log('沿河取段', { 边: e.id, 河: 'r' + e.src.ri, 点数: e.pts.length });
+    scheduleSave(); scheduleFaces(); renderSel(); renderList(); draw();
+    toast('已取河段：' + e.pts.length + ' 个点');
+    return;
+  }
+
   if (S.mode === 'loop'){
     if (!S.draft){
       const t = snapTarget(wx, wy, 16);
@@ -1112,6 +1255,10 @@ cv.addEventListener('pointermove', e => {
   S.cursor = [mx,my];
   if (S.drag && S.drag.type === 'pan'){
     S.tx = S.drag.tx + (mx - S.drag.mx); S.ty = S.drag.ty + (my - S.drag.my); scheduleDraw(); return;
+  }
+  if (S.mode === 'river'){
+    S.riverHover = hitRiverPoint(wx, wy, 16);
+    scheduleDraw(); return;
   }
   if (S.mode === 'loop'){
     if (S.draft) S.draft.cursor = [wx, wy];
@@ -1199,7 +1346,7 @@ cv.addEventListener('dblclick', e => { if (S.mode === 'draw' && S.draft) commitD
 window.addEventListener('keydown', e => {
   const t = e.target;
   if (t && (t.tagName==='INPUT'||t.tagName==='SELECT')) return;
-  if (e.key === 'Escape'){ S.draft = null; S.selEdge = new Set(); S.selRealm = null; renderSel(); draw(); }
+  if (e.key === 'Escape'){ S.draft = null; S.riverAnchor = null; S.selEdge = new Set(); S.selRealm = null; renderSel(); draw(); }
   if (e.key === 'Enter' && S.draft){ S.mode === 'loop' ? commitLoop() : commitDraft(); }
   if (e.key === 'Backspace' && S.draft){
     e.preventDefault();
@@ -1778,8 +1925,9 @@ document.querySelectorAll('#rail .mode').forEach(b => {
     S.mode = b.dataset.m;
     if (S.mode === 'draw' && S.draft){ S.draft = null; }
     document.querySelectorAll('#rail .mode').forEach(x => x.classList.toggle('on', x===b));
-    cv.style.cursor = (S.mode==='draw' || S.mode==='claim') ? 'crosshair' : 'default';
+    cv.style.cursor = (S.mode==='draw' || S.mode==='claim' || S.mode==='river') ? 'crosshair' : 'default';
     if (S.mode !== 'draw'){ S.draft = null; }
+    if (S.mode !== 'river'){ S.riverAnchor = null; S.riverHover = null; }
     $('claimBar').style.display = S.mode === 'claim' ? 'flex' : 'none';
     if (S.mode === 'claim'){
       if (!FACES) computeFaces();
@@ -1799,6 +1947,13 @@ $('bLayers').onclick = () => $('layers').classList.toggle('on');
 $('bUndo').onclick = undo;
 $('bRedo').onclick = redo;
 $('bRealm').onclick = doBuildRealm;
+if ($('bStrict')){
+  $('bStrict').checked = !!S.strict;
+  $('bStrict').onchange = () => {
+    S.strict = $('bStrict').checked;
+    toast('严格闭环：' + (S.strict ? '开（不用水系找路补全）' : '关（缺口感按水系自动补全）'));
+  };
+}
 $('bSave').onclick = pushSave;
 $('bLog').onclick = () => {
   const b = $('logBox');
@@ -1846,6 +2001,7 @@ window.addEventListener('resize', resize);
 
 window.__BORDER_EDITOR__ = {
   S, draw, fit, center, w2s, s2w, snapTarget, buildRealm, buildNet, pointInPoly, dijkstra, commitDraft,
+  riverPts, hitRiverPoint, riverSlice, makeRiverEdge,
   doBuildRealm, applyRealm, dropRealm, commitLoop, ringsOverlap, insideDeep, insideRatio, hitRealm, syncRealmsForEdge, vertexAt, polyArea, isClosedRing, undo, redo,
   get edges(){ return edges; }, get realms(){ return realms; }, get owner(){ return owner; },
   get cities(){ return cities; }, get nations(){ return nations; },

@@ -971,7 +971,8 @@ function draw(){
       const p = patchPath(r);
       const sameNation = r.nation && selRealmNation && r.nation === selRealmNation;
       // 有国家的用国色；还没定归属的地块用自己的编号色（黄金角），一眼能看出"这块已经生成了"
-      const base = nat ? nat.color : (r.color || parcelColor(r.id));
+      const base0 = nat ? nat.color : (r.color || parcelColor(r.id));
+      const base = terrainBase(base0, r.terrain || 'plain');
       ctx.fillStyle = base + '2e';
       fillPatch(r, ctx.fillStyle);
       ctx.strokeStyle = base;
@@ -1526,6 +1527,12 @@ window.addEventListener('keydown', e => {
   // 工具快捷键：1 选择 / 2 画边界 / 3 沿水系 / 4 闭环 / 5 生成地块
   const MODE_KEYS = { '1':'sel', '2':'draw', '3':'river', '4':'loop', '5':'parcel' };
   if (!e.ctrlKey && !e.metaKey && !e.altKey && MODE_KEYS[e.key]){ e.preventDefault(); setMode(MODE_KEYS[e.key]); return; }
+  // 地形快捷键：Q 普通 / W 山地 / E 湖泊（选中地块时）
+  if (S.selRealm && !e.ctrlKey && !e.metaKey && !e.altKey){
+    const T = { q:'plain', w:'mountain', e:'lake' }[String(e.key).toLowerCase()];
+    const rr = T && realms.find(x => x.id === S.selRealm);
+    if (rr){ e.preventDefault(); setTerrain(rr, T); return; }
+  }
   if (e.key === 'Escape'){ S.draft = null; S.riverAnchor = null; S.selEdge = new Set(); S.selRealm = null; renderSel(); draw(); }
   if (e.key === 'Enter'){
     if (S.draft){ S.mode === 'loop' ? commitLoop() : commitDraft(); return; }
@@ -1572,6 +1579,37 @@ function deleteSelection(){
 }
 
 /* ================= 草稿 ================= */
+// 地块地形：普通 / 山地 / 湖泊（先只作为属性与观感，后续给通行、税基、战斗用）
+const TERRAIN_NAME = { plain:'普通', mountain:'山地', lake:'湖泊' };
+function hex2rgb(h){
+  const m = /^#?([0-9a-f]{6})$/i.exec(h || '');
+  if (!m) return [128, 128, 128];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function rgb2hex(r, g, b){
+  const to = v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return '#' + to(r) + to(g) + to(b);
+}
+function mixHex(a, b, k){
+  const A = hex2rgb(a), B = hex2rgb(b);
+  return rgb2hex(A[0]*(1-k)+B[0]*k, A[1]*(1-k)+B[1]*k, A[2]*(1-k)+B[2]*k);
+}
+// 地形影响填色：山地压成岩褐，湖泊直接用水色（不管归谁）
+function terrainBase(base, terrain){
+  if (terrain === 'lake') return '#8ec3d8';
+  if (terrain === 'mountain') return mixHex(base, '#7d6a52', 0.5);
+  return base;
+}
+// 设置地块地形（右侧下拉与 Q/W/E 共用）
+function setTerrain(r, t){
+  if (!r || !TERRAIN_NAME[t]) return;
+  r.terrain = t;
+  if (r._claim) r._claim.terrain = t;
+  scheduleSave(); draw(); renderList();
+  toast('「' + (r.name || r.id) + '」地形：' + TERRAIN_NAME[t]);
+}
+
 // 地块编号：唯一、只增不减；格式 p0001
 function nextRealmId(){
   let max = 0;
@@ -1738,6 +1776,11 @@ function renderRealmBox(){
     box.innerHTML =
       '<div class="fld"><span>编号</span><span class="tag">' + r.id + '</span></div>' +
       '<div class="fld"><span>名称</span><input id="rName" value="' + esc(r.name||'') + '" placeholder="例：临淄郡"></div>' +
+      '<div class="fld"><span>地形</span><select id="rTerrain">' +
+        ['plain','mountain','lake'].map(t =>
+          '<option value="' + t + '"' + ((r.terrain||'plain') === t ? ' selected' : '') + '>' +
+          TERRAIN_NAME[t] + '</option>').join('') +
+      '</select></div>' +
       '<div class="fld"><span>备注</span><input id="rNote" value="' + esc(r.note||'') + '" placeholder="写点只有你看得懂的说明"></div>' +
       '<div class="fld"><span>国家</span><input id="rNation" list="natList" placeholder="选或直接输入国名"' +
         ' value="' + esc((nations.find(n => n.id === r.nation) || {}).name || '') + '"></div>' +
@@ -1748,6 +1791,7 @@ function renderRealmBox(){
       '<div class="fld"><span>城邑</span><span id="rCount" class="tag">—</span></div>' +
       '<div class="fld"><span></span><button id="bApply">应用归属</button><button id="bDelRealm">删除地块</button></div>';
     $('rName').oninput = e => { r.name = e.target.value; scheduleSave(); renderList(); };
+    $('rTerrain').onchange = e => { setTerrain(r, e.target.value); };
     $('rNote').oninput = e => { r.note = e.target.value; scheduleSave(); renderList(); };
     $('rNation').onchange = e => {
       const txt = (e.target.value || '').trim();
@@ -1803,6 +1847,7 @@ function renderList(){
     return '<div class="erow" data-id="' + r.id + '">' +
       '<span class="tag">' + r.id + '</span> ' +
       '<b>' + esc(r.name || '未命名') + '</b> <span class="tag">' + label + '</span> ' +
+      (r.terrain && r.terrain !== 'plain' ? '<span class="tag">' + (TERRAIN_NAME[r.terrain] || '') + '</span> ' : '') +
       (r.note ? esc(r.note) : '') +
       ' <span class="tag">' + Math.round(r.area || 0).toLocaleString() + ' px²</span>' +
       '<span class="x">✕</span></div>';
@@ -1974,6 +2019,7 @@ async function pushSave(){
     const outClaims = realms.map(r => ({
       seed: r.seed || (r.ring && ringRep(r.ring)),
       id: r.id || '', name: r.name || '', color: r.color || '',
+      terrain: r.terrain || 'plain',
       nation: r.nation || '', faction: r.faction || '', note: r.note || ''
     })).filter(c => c.seed);
     const body = JSON.stringify({version:2, canvas:[W,H], edges, claims: outClaims});   // nations 单独存 nations.json
@@ -2111,6 +2157,7 @@ function rebuildRealms(){
     const cid = v.claim.id || ('p' + String(out.length + 1).padStart(4, '0'));
     out.push({ id: cid, name: v.claim.name || '', note: v.claim.note || '',
                color: v.claim.color || parcelColor(cid),
+               terrain: v.claim.terrain || 'plain',
                nation: v.claim.nation || '', faction: v.claim.faction || '',
                ring: v.ring, area: v.area, holes: v.holes, seed: v.seed, edges: [], _claim: v.claim });
   }
@@ -2333,7 +2380,7 @@ window.__BORDER_EDITOR__ = {
   setEdges(list){ edges = list; },
     repairEdgeIds, nextEdgeId, repairRealmIds, nextRealmId, resolveClash, inPatch, patchPath,
       createParcelFromFace, deleteSelection, setMode, parcelColor, pushSave, rebuildRealms,
-  loadPrefs, savePrefs,
+  loadPrefs, savePrefs, setTerrain, terrainBase, TERRAIN_NAME,
   computeFaces, faceAt, get FACES(){ return FACES; },
   snap(){ hist.push(JSON.stringify({edges, realms})); fut.length = 0; }
 };

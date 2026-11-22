@@ -581,6 +581,37 @@ check(!!api.S.draft.end, '终点应吸附到河上');
   api.S.alpha.sea = 1; api.S.layers.city = 1; api.S.strict = false;
 }
 
+// ---- 25) 地形：普通 / 山地 / 湖泊，写进地块并落盘 ----
+{
+  api.realms.length = 0;
+  api.createParcelFromFace({ ring: [[0,0],[100,0],[100,100],[0,100],[0,0]], holes: [] });
+  const r = api.realms[0];
+  check((r.terrain || 'plain') === 'plain', '默认地形应当是普通');
+  api.setTerrain(r, 'mountain');
+  check(r.terrain === 'mountain', '地形没有写进地块');
+  check(api.terrainBase('#ffffff', 'mountain') !== '#ffffff', '山地填色没有变化');
+  check(api.terrainBase('#ff0000', 'lake') === '#8ec3d8', '湖泊填色应当是水色');
+
+  let cap = null;
+  const of = sandbox.fetch;
+  sandbox.fetch = (u, o) => {
+    if (String(u).includes('/api/borders/save')) cap = JSON.parse(o.body);
+    return Promise.reject(new Error('no server'));
+  };
+  await api.pushSave();
+  if (!cap) await api.pushSave();
+  sandbox.fetch = of;
+  check(cap && cap.claims.some(c => c.terrain === 'mountain'), '地形没有进 claims');
+
+  // 地形快捷键 W
+  listeners.win.keydown({ key:'w', ctrlKey:false, metaKey:false, altKey:false,
+                          target:{ tagName:'DIV' }, preventDefault(){} });
+  check(r.terrain === 'mountain', 'W 快捷键没有生效');
+  listeners.win.keydown({ key:'e', ctrlKey:false, metaKey:false, altKey:false,
+                          target:{ tagName:'DIV' }, preventDefault(){} });
+  check(r.terrain === 'lake', 'E 快捷键没有生效');
+}
+
 console.log('PASS  国界绘制器：补全/闭环/内外判定/悬空报错/归属应用/拖点重算/沿河取段');
   process.exit(0);
 })().catch(e => { console.error('FAIL: ' + e.message); process.exit(1); });

@@ -42,11 +42,13 @@ public partial class App : Application
                     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                     using var fs = File.Create(path);
                     enc.Save(fs);
-                    File.WriteAllText(path + ".ok", $"ok {w.ActualWidth}x{w.ActualHeight}\n");
+                    File.WriteAllText(Path.Combine(repo, ".cache", "launcher_screenshot.ok"),
+                        $"ok {w.ActualWidth}x{w.ActualHeight} -> {path}\n");
                 }
                 catch (Exception ex)
                 {
-                    File.WriteAllText(path + ".err", ex.ToString());
+                    Directory.CreateDirectory(Path.Combine(repo, ".cache"));
+                    File.WriteAllText(Path.Combine(repo, ".cache", "launcher_screenshot.err"), ex.ToString());
                 }
                 Shutdown(0);
             }), DispatcherPriority.ApplicationIdle);

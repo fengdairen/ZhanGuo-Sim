@@ -2,6 +2,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace ZhanGuo.Launcher;
 
@@ -11,6 +14,44 @@ public partial class App : Application
     {
         base.OnStartup(e);
         var repo = Repo.Locate();
+
+        var shotArg = e.Args.FirstOrDefault(a => a.StartsWith("--screenshot="));
+        if (shotArg != null)
+        {
+            // 离屏渲染一张窗口图（不需要真实桌面），给文档/评审看。
+            var path = shotArg["--screenshot=".Length..];
+            if (!Path.IsPathRooted(path)) path = Path.Combine(repo, path);
+            var w = new MainWindow
+            {
+                ShowInTaskbar = false,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -20000,
+                Top = -20000,
+            };
+            w.Show();
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    w.UpdateLayout();
+                    var rtb = new RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight,
+                        96, 96, PixelFormats.Pbgra32);
+                    rtb.Render(w);
+                    var enc = new PngBitmapEncoder();
+                    enc.Frames.Add(BitmapFrame.Create(rtb));
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    using var fs = File.Create(path);
+                    enc.Save(fs);
+                    File.WriteAllText(path + ".ok", $"ok {w.ActualWidth}x{w.ActualHeight}\n");
+                }
+                catch (Exception ex)
+                {
+                    File.WriteAllText(path + ".err", ex.ToString());
+                }
+                Shutdown(0);
+            }), DispatcherPriority.ApplicationIdle);
+            return;
+        }
 
         if (e.Args.Contains("--smoke-ui"))
         {

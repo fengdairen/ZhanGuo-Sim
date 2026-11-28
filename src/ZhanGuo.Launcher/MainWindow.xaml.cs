@@ -46,6 +46,7 @@ public partial class MainWindow : Window
             {
                 Content = panel,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 Padding = new Thickness(10, 10, 10, 4),
             };
             Tabs.Items.Add(new TabItem { Header = group, Content = scroll });

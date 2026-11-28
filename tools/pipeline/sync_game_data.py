@@ -12,6 +12,7 @@ files as plain text and parses them itself, so the extension is irrelevant.
 Usage:
   python tools/pipeline/sync_game_data.py           # copy + write MANIFEST.txt
   python tools/pipeline/sync_game_data.py --check   # fail if snapshot is stale
+  python tools/pipeline/sync_game_data.py --dest src/ZhanGuo.Map/data   # 新工程也用同一份快照
 """
 from __future__ import annotations
 
@@ -61,8 +62,15 @@ def dest_rel(rel: str) -> str:
 
 
 def main() -> int:
-    check = "--check" in sys.argv[1:]
-    DST.mkdir(parents=True, exist_ok=True)
+    args = sys.argv[1:]
+    check = "--check" in args
+    dst_root = DST
+    for i, a in enumerate(args):
+        if a.startswith("--dest="):
+            dst_root = (ROOT / a.split("=", 1)[1]).resolve()
+        elif a == "--dest" and i + 1 < len(args):
+            dst_root = (ROOT / args[i + 1]).resolve()
+    dst_root.mkdir(parents=True, exist_ok=True)
 
     expected: set[str] = {dest_rel(rel) for rel in FILES} | {"MANIFEST.txt"}
     records: list[dict] = []
@@ -75,7 +83,7 @@ def main() -> int:
             missing.append(rel)
             continue
         out_rel = dest_rel(rel)
-        dst = DST / out_rel
+        dst = dst_root / out_rel
         digest = sha256(src)
         records.append(
             {
@@ -94,13 +102,13 @@ def main() -> int:
 
     if not check:
         # Drop files from older snapshots (including Godot .import sidecars).
-        for path in sorted(DST.rglob("*")):
+        for path in sorted(dst_root.rglob("*")):
             if not path.is_file():
                 continue
-            rel = path.relative_to(DST).as_posix()
+            rel = path.relative_to(dst_root).as_posix()
             if rel not in expected:
                 path.unlink()
-        for path in sorted(DST.rglob("*.import")):
+        for path in sorted(dst_root.rglob("*.import")):
             path.unlink()
 
         manifest = {
@@ -108,7 +116,7 @@ def main() -> int:
             "sourceRoot": "data/",
             "files": records,
         }
-        (DST / "MANIFEST.txt").write_text(
+        (dst_root / "MANIFEST.txt").write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
 
@@ -116,7 +124,7 @@ def main() -> int:
         "=== Godot data sync ===",
         f"mode: {'check' if check else 'copy'}",
         f"source: {SRC}",
-        f"dest:   {DST}",
+        f"dest:   {dst_root}",
         f"files:  {len(records)}",
         f"missing: {len(missing)}",
         f"stale:   {len(stale)}",

@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""P1 烘焙（第 3 步）：临时归属表 —— 用旧 289 面的国号按"像素多数"回填到地块。
+
+⚠️ 这是 P0 认领完成前的**临时数据**，只为让 P2 渲染有国色可看/可验；
+   真实的 `parcel_owners.csv` 应由地块认领（按城/刷子/分组）产生，届时整表重写。
+
+输入  data/map/borders.json                        claims（id/ring/holes）
+      src/ZhanGuo.Game/assets/map/nation_id_4096.png.bin  旧 289 面烘出的国号 R8
+      src/ZhanGuo.Game/assets/map/map_meta.txt             nation_index（国 id → 国号）
+      data/map/nations.json                                id/name/state/color
+输出  src/ZhanGuo.Map/assets/map/parcel_owners.csv   parcel_id,nation_index,nation_id,faction,since,source,share
+      src/ZhanGuo.Map/assets/map/nations.txt          { nations: [{index,id,name,state,color}] }
+      dist/map-parcels/parcel_owners_report.txt       归属分布 / 无主地块
+
+用法：
+    & "<python>" tools/pipeline/derive_parcel_owners.py
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+REPO = Path(__file__).resolve().parents[2]
+ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
+BORDERS = REPO / "data/map/borders.json"
+LEGACY_ID = REPO / "src/ZhanGuo.Game/assets/map/nation_id_4096.png.bin"
+LEGACY_META = REPO / "src/ZhanGuo.Game/assets/map/map_meta.txt"
+NATIONS = REPO / "data/map/nations.json"
+OUT_REPORT = REPO / "dist/map-parcels/parcel_owners_report.txt"
+
+RES = 4096  # 归属回填用 4096 分辨率（旧国号图就是这个尺寸）
+
+
+def main() -> int:
+    d = json.loads(BORDERS.read_text(encoding="utf-8"))
+    claims = [c for c in d.get("claims") or [] if c.get("ring")]
+    canvas = tuple(d.get("canvas") or (9101, 8509))
+    w, h = RES, round(canvas[1] * RES / canvas[0])
+    s = RES / canvas[0]
+
+    legacy = np.asarray(Image.open(io.BytesIO(LEGACY_ID.read_bytes())))
+    if legacy.shape != (h, w):
+        legacy = np.asarray(Image.fromarray(legacy).resize((w, h), Image.Resampling.NEAREST))
+    meta = json.loads(LEGACY_META.read_text(encoding="utf-8"))
+    index_of = dict(meta["nation_index"])
+    nations = json.loads(NATIONS.read_text(encoding="utf-8"))["nations"]
+    by_index = {index_of[n["id"]]: n for n in nations if n["id"] in index_of}
+    if len(by_index) != len(nations):
+        missing = [n["id"] for n in nations if n["id"] not in index_of]
+        print("WARN nations missing from legacy index:", missing)
+
+    rows = []
+    counts: Counter[int] = Counter()
+    unowned = []
+    for c in claims:
+        pid = int(str(c["id"]).lstrip("pP"))
+        m = Image.new("1", (w, h), 0)
+        dr = ImageDraw.Draw(m)
+        dr.polygon([(round(x * s), round(y * s)) for x, y in c["ring"]], fill=1)
+        for hole in c.get("holes") or []:
+            if len(hole) >= 3:
+                dr.polygon([(round(x * s), round(y * s)) for x, y in hole], fill=0)
+        mask = np.asarray(m, dtype=bool)
+        vals = legacy[mask]
+        if vals.size == 0:
+            unowned.append((pid, c.get("name", ""), 0.0))
+            rows.append((pid, 0, "无主", "", "BC390", "legacy-faces", 0.0))
+            continue
+        nz = vals[vals > 0]
+        if nz.size == 0:
+            unowned.append((pid, c.get("name", ""), 0.0))
+            rows.append((pid, 0, "无主", "", "BC390", "legacy-faces", 0.0))
+            continue
+        uniq, cnt = np.unique(nz, return_counts=True)
+        k = int(uniq[int(np.argmax(cnt))])
+        share = float(cnt.max()) / float(vals.size)
+        n = by_index.get(k)
+        nation_id = n["id"] if n else ""
+        rows.append((pid, k, nation_id, "", "BC390", "legacy-faces", round(share, 4)))
+        counts[k] += 1
+        if share < 0.5:
+            unowned.append((pid, c.get("name", ""), share))
+
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    with (ASSETS / "parcel_owners.csv").open("w", encoding="utf-8", newline="") as f:
+        f.write("parcel_id,nation_index,nation_id,faction,since,source,share\n")
+        for r in sorted(rows):
+            f.write(",".join(str(v) for v in r) + "\n")
+
+    nat_doc = {"nations": [
+        {"index": index_of[n["id"]], "id": n["id"], "name": n["name"],
+         "state": n.get("state", ""), "color": n.get("color", "#808080")}
+        for n in sorted(nations, key=lambda n: index_of.get(n["id"], 999))
+    ]}
+    (ASSETS / "nations.txt").write_text(json.dumps(nat_doc, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    OUT_REPORT.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# 地块归属（临时：旧 289 面按像素多数回填）\n",
+        f"地块数: {len(claims)}  有主: {sum(1 for r in rows if r[1] > 0)}  "
+        f"无主: {sum(1 for r in rows if r[1] == 0)}",
+        "",
+        "| 国号 | 国 | 地块数 |",
+        "|---:|---|---:|",
+    ]
+    for k, cnt in counts.most_common():
+        n = by_index.get(k)
+        lines.append(f"| {k} | {n['name'] if n else '?'} | {cnt} |")
+    if unowned:
+        lines += ["", "## 无主 / 多数不过半的地块", "| 地块 | 名称 | 多数占比 |", "|---|---|---:|"]
+        for pid, name, share in unowned:
+            lines.append(f"| p{pid:04d} | {name or '-'} | {share:.2f} |")
+    OUT_REPORT.write_text("\n".join(lines), encoding="utf-8")
+    print(f"owners {len(rows)}  owned={sum(1 for r in rows if r[1] > 0)}  report={OUT_REPORT}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""P1 烘焙（第 2 步）：地块边界距离场 + 拾取图 + 元数据 + G1' 门禁。
+
+输入  src/ZhanGuo.Map/assets/map/parcel_id_8192.png.bin   （bake_parcel_id.py 产物，RG8/La8）
+输出  src/ZhanGuo.Map/assets/map/parcel_dist_8192.png.bin  R8，v = round(255·sqrt(min(d,32)/32))，d 单位=texel
+      src/ZhanGuo.Map/assets/map/parcel_pick_2048.png.bin  RG8，1/4 最近邻（CPU 拾取/悬停用）
+      src/ZhanGuo.Map/assets/map/parcel_meta.txt          画布/位图尺寸/地块数/参数
+      dist/map-parcels/parcel_dist_preview.png             距离场预览（近边界亮）
+      v1122/03-门禁/reports/parcel-dist-gate.txt           G1' 结果
+
+G1'（判据见 v1122/01-路线/11-P社方案-渲染与数据模型.md §6）：
+    距离场 d==0 的像素 ↔ 4 邻域地块号不同的像素，IoU ≥ 0.99。
+
+算法与 v1122/04-原型/probe_edt.py 相同（已实测 11.3 s / IoU 1.0000）：
+    1) 行内 1D 精确距离（左右各一趟 accumulate）；
+    2) 竖直合成，|dy| ≤ 32（>32 的像素一律饱和，因为只需要 32 texel 以内）；
+    3) sd 编码，再解码回读做一致性检查。
+
+用法：
+    & "<python>" tools/pipeline/bake_parcel_dist.py [--max-d 32] [--dy 32] [--no-preview]
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+REPO = Path(__file__).resolve().parents[2]
+ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
+OUT_VISUAL = REPO / "dist/map-parcels"
+GATE_DIR = REPO / "v1122/03-门禁/reports"
+
+MAX_D_DEFAULT = 32.0
+
+
+def decode_ids(png_bytes: bytes) -> np.ndarray:
+    arr = np.asarray(Image.open(io.BytesIO(png_bytes)))
+    if arr.ndim == 2:  # L / I;16
+        return arr.astype(np.uint16)
+    return arr[:, :, 0].astype(np.uint16) + arr[:, :, 1].astype(np.uint16) * np.uint16(256)
+
+
+def png_bytes(img: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--max-d", type=float, default=MAX_D_DEFAULT)
+    ap.add_argument("--dy", type=int, default=32)
+    ap.add_argument("--no-preview", action="store_true")
+    args = ap.parse_args()
+    MAX_D = np.float32(args.max_d)
+
+    t0 = time.time()
+    id_path = ASSETS / "parcel_id_8192.png.bin"
+    raw = id_path.read_bytes()
+    ids = decode_ids(raw)
+    H, W = ids.shape
+    print(f"id map {W}x{H}  ({H*W/1e6:.1f} Mpx)  load {time.time()-t0:.1f}s")
+
+    edge = (ids != np.roll(ids, 1, 0)) | (ids != np.roll(ids, 1, 1))
+    edge_count = int(edge.sum())
+    print(f"edge px {edge_count}  ({time.time()-t0:.1f}s)")
+    del ids
+
+    # ---- 1) 行内 1D 距离 ----
+    t1 = time.time()
+    idx = np.arange(W, dtype=np.int32)[None, :]
+    BIG = np.int32(W + 1)
+
+    left = np.where(edge, idx, -1).astype(np.int32)
+    np.maximum.accumulate(left, axis=1, out=left)
+    left = np.where(left < 0, -BIG, left)
+    ld = (idx - left).astype(np.int32) ** 2
+
+    right = np.where(edge, idx, BIG).astype(np.int32)
+    right = np.minimum.accumulate(right[:, ::-1], axis=1)[:, ::-1]
+    rd = (right - idx).astype(np.int32) ** 2
+
+    g = np.minimum(ld, rd).astype(np.float32)
+    del ld, rd, left, right
+    g = np.where(g >= BIG * BIG, np.float32(MAX_D * MAX_D * 4), g)
+    print(f"row pass {time.time()-t1:.1f}s")
+
+    # ---- 2) 竖直合成 ----
+    t2 = time.time()
+    h = np.full((H, W), np.float32(MAX_D * MAX_D * 4), dtype=np.float32)
+    for dy in range(-args.dy, args.dy + 1):
+        c = np.float32(dy * dy)
+        if dy > 0:
+            np.minimum(h[dy:], g[: H - dy] + c, out=h[dy:])
+        elif dy < 0:
+            np.minimum(h[: H + dy], g[-dy:] + c, out=h[: H + dy])
+        else:
+            np.minimum(h, g, out=h)
+    print(f"vertical pass {time.time()-t2:.1f}s  (dy=±{args.dy})")
+    del g
+
+    # ---- 3) sqrt 编码 / 解码一致性 ----
+    t3 = time.time()
+    d = np.sqrt(h, out=h)
+    np.minimum(d, MAX_D, out=d)
+    enc = np.rint(255.0 * np.sqrt(d / MAX_D)).astype(np.uint8)
+    dec = MAX_D * (enc.astype(np.float32) / 255.0) ** 2
+    err = np.abs(dec - d)
+    max_err = float(err.max())
+    mean_err = float(err.mean())
+    print(f"encode {time.time()-t3:.1f}s  max_err={max_err:.3f} texel  mean_err={mean_err:.3f}")
+
+    # ---- G1'：d==0 ↔ 边缘 ----
+    near = d <= 0.5
+    inter = int((near & edge).sum())
+    union = int((near | edge).sum())
+    iou = inter / union if union else 1.0
+    print(f"G1' IoU(d<=0.5 vs edge) = {iou:.4f}")
+
+    # ---- 产物 ----
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    dist_raw = png_bytes(Image.fromarray(enc, "L"))
+    (ASSETS / "parcel_dist_8192.png.bin").write_bytes(dist_raw)
+    print(f"parcel_dist png={len(dist_raw)/1e6:.2f} MB  {time.time()-t0:.1f}s")
+    del enc
+
+    # 拾取图：1/4 最近邻
+    ids_img = Image.open(io.BytesIO(raw))
+    pick = ids_img.resize((W // 4, H // 4), Image.Resampling.NEAREST)
+    pick_raw = png_bytes(pick)
+    (ASSETS / "parcel_pick_2048.png.bin").write_bytes(pick_raw)
+    print(f"parcel_pick {pick.size[0]}x{pick.size[1]}  png={len(pick_raw)/1e6:.2f} MB")
+
+    n_claims = len(json.loads((REPO / "data/map/borders.json").read_text(encoding="utf-8"))["claims"])
+    meta = {
+        "canvas": [9101, 8509],
+        "id_size": [W, H],
+        "dist_size": [W, H],
+        "pick_size": [pick.size[0], pick.size[1]],
+        "parcels": n_claims,
+        "max_dist_texels": float(MAX_D),
+        "encode": "v = round(255*sqrt(min(d,32)/32))",
+        "generatedAt": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    (ASSETS / "parcel_meta.txt").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    if not args.no_preview:
+        OUT_VISUAL.mkdir(parents=True, exist_ok=True)
+        # 近边界亮：1 - d/32
+        pv = (255 - (np.minimum(d, MAX_D) / MAX_D * 255)).astype(np.uint8)
+        pimg = Image.fromarray(pv, "L")
+        pimg = pimg.resize((4550, round(H * 4550 / W)), Image.Resampling.NEAREST)
+        pimg.save(OUT_VISUAL / "parcel_dist_preview.png", optimize=True)
+
+    # ---- 门禁报告 ----
+    GATE_DIR.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# G1' 距离场 ↔ 地块边界一致性\n",
+        f"生成时间: {time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"输入: {id_path.name}  {W}x{H}",
+        f"边缘像素: {edge_count}",
+        f"IoU(d<=0.5 vs edge) = **{iou:.4f}**   阈值 0.99   → {'PASS' if iou >= 0.99 else 'FAIL'}",
+        f"编码误差: max {max_err:.3f} texel / mean {mean_err:.3f} texel",
+        f"耗时: {time.time()-t0:.1f} s",
+    ]
+    (GATE_DIR / "parcel-dist-gate.txt").write_text("\n".join(lines), encoding="utf-8")
+
+    print(f"DONE {time.time()-t0:.1f}s iou={iou:.4f} max_err={max_err:.3f}")
+    return 0 if iou >= 0.99 else 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())

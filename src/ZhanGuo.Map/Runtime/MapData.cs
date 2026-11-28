@@ -1,0 +1,641 @@
+using System.Globalization;
+using System.Text.Json;
+using Godot;
+
+namespace ZhanGuo.Map.Runtime;
+
+public sealed class ParcelMeta
+{
+    public Vector2 Canvas = new(9101, 8509);
+    public Vector2I IdSize = new(8192, 7659);
+    public Vector2I PickSize = new(2048, 1914);
+    public float TexelWorld = 9101f / 8192f;
+    public int Parcels;
+    public string GeneratedAt = "";
+}
+
+public sealed class NationInfo
+{
+    public int Index;          // 1..255，0 = 无主
+    public string Id = "";
+    public string Name = "";
+    public string State = "";
+    public Color Color;
+}
+
+public sealed class GeoLine
+{
+    public string Id = "";
+    public Vector2[] Points = System.Array.Empty<Vector2>();
+}
+
+public sealed class RiverGeo
+{
+    public float Width;
+    public Vector2[] Points = System.Array.Empty<Vector2>();
+    public int SourceEnd;
+    public Vector2[] BodyPoints = System.Array.Empty<Vector2>();
+    public List<RiverTail>? Tails;
+}
+
+public sealed class RiverTail
+{
+    public Vector2[] CaseRibbon = System.Array.Empty<Vector2>();
+    public Vector2[] FillRibbon = System.Array.Empty<Vector2>();
+}
+
+public sealed class LakeGeo
+{
+    public string Id = "";
+    public string Name = "";
+    public Vector2 Center;
+    public Vector2[] Points = System.Array.Empty<Vector2>();
+}
+
+public sealed class RiverLabel
+{
+    public string Name = "";
+    public Vector2 Pos;
+    public int Rank;
+    public int Water;
+    public float Len;
+}
+
+public sealed class CoastGeo
+{
+    public string Id = "";
+    public bool Closed;
+    public Vector2[] Points = System.Array.Empty<Vector2>();
+}
+
+public sealed class CityGeo
+{
+    public string Id = "";
+    public string Name = "";
+    public string Kind = "";
+    public Vector2 Pos;
+    public double Pop;
+}
+
+public sealed class TribeGeo
+{
+    public string Id = "";
+    public string Name = "";
+    public Vector2 Pos;
+    public double Pop;
+}
+
+/// <summary>
+/// P 社方案运行期数据：地块号位图是唯一真相，归属是一张表。
+/// 国界不存几何——由 shader 用「距离场 + 相邻地块归属不同」现场算。
+/// </summary>
+public sealed class MapData
+{
+    public ParcelMeta Meta { get; }
+    public List<NationInfo> Nations { get; } = new();
+    public Dictionary<int, NationInfo> ByIndex { get; } = new();
+
+    /// <summary>地块号 → 国号（0 = 无主）；长度 OwnershipSize。</summary>
+    public byte[] Owners { get; }
+
+    /// <summary>地块几何（只用于信息展示与校验，渲染不读它）。</summary>
+    public Dictionary<int, string> ParcelNames { get; } = new();
+
+    public List<Vector2[]> Sea { get; }
+    public List<LakeGeo> Lakes { get; }
+    public List<RiverGeo> Rivers { get; }
+    public List<CoastGeo> Coasts { get; }
+    public List<CityGeo> Cities { get; }
+    public List<RiverLabel> RiverLabels { get; }
+    public List<TribeGeo> Tribes { get; }
+    public List<GeoLine> BlockBorders { get; } = new();
+
+    public const int OwnershipSize = 4096;
+
+    private MapData(ParcelMeta meta, List<NationInfo> nations, byte[] owners,
+        List<Vector2[]> sea, List<LakeGeo> lakes, List<RiverGeo> rivers, List<CoastGeo> coasts,
+        List<CityGeo> cities, List<RiverLabel> riverLabels, List<TribeGeo> tribes,
+        Dictionary<int, string> parcelNames)
+    {
+        Meta = meta;
+        Owners = owners;
+        Nations = nations;
+        foreach (var n in nations) ByIndex[n.Index] = n;
+        Sea = sea;
+        Lakes = lakes;
+        Rivers = rivers;
+        Coasts = coasts;
+        Cities = cities;
+        RiverLabels = riverLabels;
+        Tribes = tribes;
+        ParcelNames = parcelNames;
+        Meta.TexelWorld = meta.Canvas.X / meta.IdSize.X;
+    }
+
+    public static MapData Load()
+    {
+        var meta = ReadMeta();
+        var nations = ReadNations();
+        var owners = ReadOwners();
+        var parcelNames = ReadParcelNames();
+        var sea = ReadSea();
+        var lakes = ReadLakes();
+        var rivers = ReadRivers();
+        var coasts = ReadCoasts();
+        var cities = ReadCities();
+        var riverLabels = ReadRiverLabels();
+        var tribes = ReadTribes();
+
+        GD.Print($"MAP_DATA canvas={meta.Canvas} id={meta.IdSize} parcels={meta.Parcels} "
+                 + $"nations={nations.Count} owned={CountOwned(owners)} sea={sea.Count} lakes={lakes.Count} "
+                 + $"rivers={rivers.Count} coast={coasts.Count} cities={cities.Count} riverLabels={riverLabels.Count} "
+                 + $"tribes={tribes.Count}");
+        return new MapData(meta, nations, owners, sea, lakes, rivers, coasts, cities, riverLabels, tribes, parcelNames);
+    }
+
+    private static int CountOwned(byte[] owners)
+    {
+        var n = 0;
+        foreach (var b in owners) if (b != 0) n++;
+        return n;
+    }
+
+    // ---------- 纹理 ----------
+
+    /// <summary>地块号 RG8（8192×7659）。PNG 是 La8：L=低字节、A=高字节，字节序与 Rg8 相同。</summary>
+    public Texture2D LoadParcelTexture()
+    {
+        var image = DecodePng("res://assets/map/parcel_id_8192.png.bin");
+        image = ToRg8(image);
+        var texture = ImageTexture.CreateFromImage(image);
+        image.Dispose();
+        return texture;
+    }
+
+    public Texture2D LoadDistTexture()
+    {
+        var image = DecodePng("res://assets/map/parcel_dist_8192.png.bin");
+        if (image.GetFormat() != Image.Format.R8) image.Convert(Image.Format.R8);
+        var texture = ImageTexture.CreateFromImage(image);
+        image.Dispose();
+        return texture;
+    }
+
+    /// <summary>CPU 拾取图（2048 宽 RG8），点击/悬停用。</summary>
+    public Image LoadPickImage() => ToRg8(DecodePng("res://assets/map/parcel_pick_2048.png.bin"));
+
+    public Texture2D LoadOwnersTexture()
+    {
+        var image = Image.CreateFromData(OwnershipSize, 1, false, Image.Format.R8, Owners);
+        var texture = ImageTexture.CreateFromImage(image);
+        image.Dispose();
+        return texture;
+    }
+
+    public Texture2D LoadPaletteTexture()
+    {
+        var image = Image.CreateEmpty(256, 1, false, Image.Format.Rgba8);
+        for (var i = 0; i < 256; i++)
+        {
+            var c = ByIndex.TryGetValue(i, out var n) ? n.Color : new Color(0, 0, 0, 0);
+            image.SetPixel(i, 0, c);
+        }
+        var texture = ImageTexture.CreateFromImage(image);
+        image.Dispose();
+        return texture;
+    }
+
+    public Texture2D? LoadMountains()
+    {
+        const string path = "res://assets/map/mount.webp.bin";
+        if (!Godot.FileAccess.FileExists(path)) return null;
+        var image = new Image();
+        var err = image.LoadWebpFromBuffer(ReadBytes(path));
+        if (err != Error.Ok)
+        {
+            GD.PushWarning($"山地纹理解码失败：{err}");
+            return null;
+        }
+        var texture = ImageTexture.CreateFromImage(image);
+        image.Dispose();
+        return texture;
+    }
+
+    /// <summary>任意 2 通道 PNG（La8/Rg8/L8）→ Rg8。</summary>
+    private static Image ToRg8(Image image)
+    {
+        if (image.GetFormat() == Image.Format.Rg8) return image;
+        if (image.GetFormat() == Image.Format.La8)
+        {
+            var data = image.GetData();
+            var rg = Image.CreateFromData(image.GetWidth(), image.GetHeight(), false, Image.Format.Rg8, data);
+            image.Dispose();
+            return rg;
+        }
+        GD.PushWarning($"地块位图格式异常：{image.GetFormat()}");
+        image.Convert(Image.Format.Rg8);
+        return image;
+    }
+
+    // ---------- 文本/表格 ----------
+
+    private static ParcelMeta ReadMeta()
+    {
+        using var doc = JsonDocument.Parse(ReadText("res://assets/map/parcel_meta.txt"));
+        var root = doc.RootElement;
+        return new ParcelMeta
+        {
+            Canvas = new Vector2((float)root.GetProperty("canvas")[0].GetDouble(),
+                (float)root.GetProperty("canvas")[1].GetDouble()),
+            IdSize = new Vector2I(root.GetProperty("id_size")[0].GetInt32(),
+                root.GetProperty("id_size")[1].GetInt32()),
+            PickSize = new Vector2I(root.GetProperty("pick_size")[0].GetInt32(),
+                root.GetProperty("pick_size")[1].GetInt32()),
+            Parcels = root.TryGetProperty("parcels", out var p) ? p.GetInt32() : 0,
+            GeneratedAt = root.TryGetProperty("generatedAt", out var g) ? g.GetString() ?? "" : "",
+        };
+    }
+
+    private static List<NationInfo> ReadNations()
+    {
+        using var doc = JsonDocument.Parse(ReadText("res://assets/map/nations.txt"));
+        var list = new List<NationInfo>();
+        foreach (var e in doc.RootElement.GetProperty("nations").EnumerateArray())
+        {
+            list.Add(new NationInfo
+            {
+                Index = e.GetProperty("index").GetInt32(),
+                Id = Str(e, "id"),
+                Name = Str(e, "name"),
+                State = Str(e, "state"),
+                Color = ParseColor(Str(e, "color")),
+            });
+        }
+        return list;
+    }
+
+    private static byte[] ReadOwners()
+    {
+        var owners = new byte[OwnershipSize];
+        var rows = Csv.Parse(ReadText("res://assets/map/parcel_owners.csv"));
+        if (rows.Count == 0) return owners;
+        var h = Csv.Header(rows[0]);
+        foreach (var r in rows.Skip(1))
+        {
+            var pid = (int)Csv.Num(r, h, "parcel_id");
+            if (pid <= 0 || pid >= OwnershipSize) continue;
+            var nation = (int)Csv.Num(r, h, "nation_index");
+            owners[pid] = (byte)Math.Clamp(nation, 0, 255);
+        }
+        return owners;
+    }
+
+    private static Dictionary<int, string> ReadParcelNames()
+    {
+        var map = new Dictionary<int, string>();
+        var rows = Csv.Parse(ReadText("res://assets/map/parcel_colors.csv"));
+        if (rows.Count == 0) return map;
+        var h = Csv.Header(rows[0]);
+        foreach (var r in rows.Skip(1))
+        {
+            var id = Csv.Get(r, h, "parcel_id").TrimStart('p', 'P');
+            if (int.TryParse(id, out var pid)) map[pid] = Csv.Get(r, h, "name");
+        }
+        return map;
+    }
+
+    private static List<CoastGeo> ReadCoasts()
+    {
+        using var doc = JsonDocument.Parse(ReadText("res://data/map/vector/coast_drawn.txt"));
+        var list = new List<CoastGeo>();
+        foreach (var e in doc.RootElement.EnumerateArray())
+        {
+            var pts = ReadFlatPairs(e.GetProperty("pts"));
+            if (pts.Length >= 2)
+            {
+                list.Add(new CoastGeo
+                {
+                    Id = Str(e, "id"),
+                    Closed = e.TryGetProperty("closed", out var c) && c.ValueKind == JsonValueKind.True,
+                    Points = pts,
+                });
+            }
+        }
+        return list;
+    }
+
+    private static List<Vector2[]> ReadSea()
+    {
+        using var doc = JsonDocument.Parse(ReadText("res://data/map/vector/sea_from_coast.txt"));
+        var list = new List<Vector2[]>();
+        foreach (var ring in doc.RootElement.EnumerateArray())
+        {
+            var pts = ReadPoints(ring);
+            if (pts.Length >= 3) list.Add(pts);
+        }
+        return list;
+    }
+
+    private static List<LakeGeo> ReadLakes()
+    {
+        using var doc = JsonDocument.Parse(ReadText("res://data/map/vector/lakes_drawn.txt"));
+        var list = new List<LakeGeo>();
+        foreach (var e in doc.RootElement.EnumerateArray())
+        {
+            var pts = ReadFlatPairs(e.GetProperty("pts"));
+            if (pts.Length >= 3)
+            {
+                list.Add(new LakeGeo
+                {
+                    Id = Str(e, "id"),
+                    Name = Str(e, "name"),
+                    Center = e.TryGetProperty("cx", out var cx) && e.TryGetProperty("cy", out var cy)
+                        ? new Vector2((float)cx.GetDouble(), (float)cy.GetDouble())
+                        : pts[0],
+                    Points = pts,
+                });
+            }
+        }
+        return list;
+    }
+
+    private static List<RiverGeo> ReadRivers()
+    {
+        using var doc = JsonDocument.Parse(ReadText("res://data/map/vector/rivers_w.txt"));
+        var list = new List<RiverGeo>();
+        foreach (var e in doc.RootElement.EnumerateArray())
+        {
+            if (e.ValueKind != JsonValueKind.Array || e.GetArrayLength() < 3) continue;
+            var width = (float)e[0].GetDouble();
+            var pts = ReadFlatPairs(e, 1);
+            if (pts.Length >= 2) list.Add(new RiverGeo { Width = width, Points = pts });
+        }
+        try
+        {
+            using var sdoc = JsonDocument.Parse(ReadText("res://data/map/vector/rivers_src.txt"));
+            var flags = new List<int>();
+            foreach (var s in sdoc.RootElement.EnumerateArray())
+                if (s.ValueKind == JsonValueKind.Number) flags.Add(s.GetInt32());
+            for (var i = 0; i < list.Count && i < flags.Count; i++) list[i].SourceEnd = flags[i];
+        }
+        catch
+        {
+            // 旧快照没有 rivers_src.txt：全部不剪尾
+        }
+        BuildRiverTails(list);
+        return list;
+    }
+
+    private static List<CityGeo> ReadCities()
+    {
+        var rows = Csv.Parse(ReadText("res://data/map/nodes.txt"));
+        var list = new List<CityGeo>();
+        if (rows.Count == 0) return list;
+        var h = Csv.Header(rows[0]);
+        foreach (var r in rows.Skip(1))
+        {
+            if (string.IsNullOrWhiteSpace(Csv.Get(r, h, "id"))) continue;
+            list.Add(new CityGeo
+            {
+                Id = Csv.Get(r, h, "id"),
+                Name = Csv.Get(r, h, "name"),
+                Kind = Csv.Get(r, h, "kind"),
+                Pos = new Vector2((float)Csv.Num(r, h, "x"), (float)Csv.Num(r, h, "y")),
+                Pop = Csv.Num(r, h, "pop"),
+            });
+        }
+        return list;
+    }
+
+    private static List<RiverLabel> ReadRiverLabels()
+    {
+        using var doc = JsonDocument.Parse(ReadText("res://data/map/vector/river_labels.txt"));
+        var list = new List<RiverLabel>();
+        foreach (var e in doc.RootElement.EnumerateArray())
+        {
+            list.Add(new RiverLabel
+            {
+                Name = Str(e, "name"),
+                Pos = new Vector2((float)e.GetProperty("x").GetDouble(), (float)e.GetProperty("y").GetDouble()),
+                Rank = Int(e, "rank"),
+                Water = Int(e, "water"),
+                Len = (float)(e.TryGetProperty("len", out var l) ? l.GetDouble() : 0),
+            });
+        }
+        return list;
+    }
+
+    // ---------- 河流蝌蚪尾（沿用旧工程已验证的预计算） ----------
+
+    private static float PolyLength(Vector2[] pts)
+    {
+        float len = 0;
+        for (var i = 1; i < pts.Length; i++) len += pts[i].DistanceTo(pts[i - 1]);
+        return len;
+    }
+
+    private sealed class TailBuild
+    {
+        public RiverTail Tail = null!;
+        public int SplitIdx;
+        public Vector2 Junction;
+    }
+
+    private static TailBuild? BuildTail(Vector2[] oriented, float w, float maxLen)
+    {
+        var cum = new float[oriented.Length];
+        for (var i = 1; i < oriented.Length; i++)
+            cum[i] = cum[i - 1] + oriented[i].DistanceTo(oriented[i - 1]);
+        var tailLen = Mathf.Min(Mathf.Clamp(w * 5.5f, 26f, 90f), maxLen);
+        if (tailLen < 6f || cum[^1] < 8f) return null;
+
+        var k = 1;
+        while (k < oriented.Length - 1 && cum[k] < tailLen) k++;
+        var segLen = cum[k] - cum[k - 1];
+        var f = segLen > 1e-6f ? Mathf.Clamp((tailLen - cum[k - 1]) / segLen, 0f, 1f) : 0f;
+        var junction = oriented[k - 1].Lerp(oriented[k], f);
+
+        var n = Mathf.Clamp((int)(tailLen / 11f), 3, 8);
+        var samples = new Vector2[n + 1];
+        var si = 1;
+        for (var i = 0; i <= n; i++)
+        {
+            var target = tailLen * i / n;
+            while (si < oriented.Length - 1 && cum[si] < target) si++;
+            var l0 = cum[si - 1];
+            var l1 = cum[si];
+            var t = l1 > l0 + 1e-6f ? Mathf.Clamp((target - l0) / (l1 - l0), 0f, 1f) : 0f;
+            samples[i] = oriented[si - 1].Lerp(oriented[si], t);
+        }
+        samples[0] = oriented[0];
+        samples[n] = junction;
+
+        float wTip = Mathf.Max(1.0f, w * 0.4f);
+        var fw = new float[n + 1];
+        var cw = new float[n + 1];
+        for (var i = 0; i <= n; i++)
+        {
+            var u = (float)i / n;
+            var s = u * u * (3f - 2f * u);
+            fw[i] = wTip + (w - wTip) * s;
+            cw[i] = fw[i] + 1.5f;
+        }
+
+        var normals = new Vector2[n + 1];
+        for (var i = 0; i <= n; i++)
+        {
+            var a = samples[Math.Max(i - 1, 0)];
+            var b = samples[Math.Min(i + 1, n)];
+            var dir = b - a;
+            if (dir.LengthSquared() < 1e-9f) dir = samples[n] - samples[0];
+            dir = dir.Normalized();
+            normals[i] = new Vector2(-dir.Y, dir.X);
+        }
+
+        return new TailBuild
+        {
+            Tail = new RiverTail
+            {
+                CaseRibbon = BuildRibbon(samples, normals, cw),
+                FillRibbon = BuildRibbon(samples, normals, fw),
+            },
+            SplitIdx = k,
+            Junction = junction,
+        };
+    }
+
+    private static Vector2[] BuildRibbon(Vector2[] samples, Vector2[] normals, float[] widths)
+    {
+        var n = samples.Length - 1;
+        var ribbon = new List<Vector2>((n + 1) * 2 + 7);
+        var rc = widths[0] / 2f;
+        var t0 = (samples[1] - samples[0]).Normalized();
+        if (t0.LengthSquared() < 1e-9f) t0 = Vector2.Right;
+        var back = -t0;
+        for (var q = 0; q <= 6; q++)
+        {
+            var ang = Mathf.Pi * q / 6f;
+            ribbon.Add(samples[0] + (normals[0] * Mathf.Cos(ang) + back * Mathf.Sin(ang)) * rc);
+        }
+        for (var i = 0; i <= n; i++) ribbon.Add(samples[i] - normals[i] * (widths[i] / 2f));
+        for (var i = n; i >= 0; i--) ribbon.Add(samples[i] + normals[i] * (widths[i] / 2f));
+        return ribbon.ToArray();
+    }
+
+    private static void BuildRiverTails(List<RiverGeo> rivers)
+    {
+        foreach (var r in rivers)
+        {
+            r.BodyPoints = r.Points;
+            var end = r.SourceEnd;
+            if (end is not (1 or 2 or 3)) continue;
+            var pts = r.Points;
+            if (pts.Length < 2 || r.Width <= 0) { r.SourceEnd = 0; continue; }
+
+            var maxTail = PolyLength(pts) * 0.55f;
+            Vector2[] oriented;
+            if (end == 2 || end == 3)
+            {
+                oriented = new Vector2[pts.Length];
+                for (var i = 0; i < pts.Length; i++) oriented[i] = pts[pts.Length - 1 - i];
+            }
+            else
+            {
+                oriented = pts;
+            }
+
+            var tb = BuildTail(oriented, r.Width, maxTail);
+            if (tb == null || oriented.Length - tb.SplitIdx < 1) { r.SourceEnd = 0; continue; }
+
+            var body = new Vector2[oriented.Length - tb.SplitIdx + 1];
+            body[0] = tb.Junction;
+            Array.Copy(oriented, tb.SplitIdx, body, 1, oriented.Length - tb.SplitIdx);
+            if (body.Length < 2) { r.SourceEnd = 0; continue; }
+
+            r.BodyPoints = body;
+            r.Tails = new List<RiverTail> { tb.Tail };
+        }
+    }
+
+    private static List<TribeGeo> ReadTribes()
+    {
+        var rows = Csv.Parse(ReadText("res://data/map/regions.txt"));
+        var list = new List<TribeGeo>();
+        if (rows.Count == 0) return list;
+        var h = Csv.Header(rows[0]);
+        foreach (var r in rows.Skip(1))
+        {
+            if (string.IsNullOrWhiteSpace(Csv.Get(r, h, "id"))) continue;
+            list.Add(new TribeGeo
+            {
+                Id = Csv.Get(r, h, "id"),
+                Name = Csv.Get(r, h, "name"),
+                Pos = new Vector2((float)Csv.Num(r, h, "x"), (float)Csv.Num(r, h, "y")),
+                Pop = Csv.Num(r, h, "pop"),
+            });
+        }
+        return list;
+    }
+
+    // ---------- 解析小工具 ----------
+
+    private static Vector2[] ReadPoints(JsonElement arr)
+    {
+        var pts = new Vector2[arr.GetArrayLength()];
+        var i = 0;
+        foreach (var p in arr.EnumerateArray())
+            pts[i++] = new Vector2((float)p[0].GetDouble(), (float)p[1].GetDouble());
+        return pts;
+    }
+
+    private static Vector2[] ReadFlatPairs(JsonElement arr, int start = 0)
+    {
+        var count = (arr.GetArrayLength() - start) / 2;
+        if (count <= 0) return System.Array.Empty<Vector2>();
+        var pts = new Vector2[count];
+        for (var i = 0; i < count; i++)
+            pts[i] = new Vector2((float)arr[start + i * 2].GetDouble(),
+                (float)arr[start + i * 2 + 1].GetDouble());
+        return pts;
+    }
+
+    private static string ReadText(string path)
+    {
+        if (!Godot.FileAccess.FileExists(path))
+            throw new FileNotFoundException($"缺少地图文件：{path}（先跑 tools/pipeline/bake_parcel_id.py 与 bake_parcel_dist.py）");
+        return Godot.FileAccess.GetFileAsString(path);
+    }
+
+    private static byte[] ReadBytes(string path)
+    {
+        if (!Godot.FileAccess.FileExists(path))
+            throw new FileNotFoundException($"缺少地图文件：{path}");
+        return Godot.FileAccess.GetFileAsBytes(path);
+    }
+
+    private static Image DecodePng(string path)
+    {
+        var image = new Image();
+        var err = image.LoadPngFromBuffer(ReadBytes(path));
+        if (err != Error.Ok)
+            throw new InvalidDataException($"PNG 解码失败：{path}（{err}）");
+        return image;
+    }
+
+    private static string Str(JsonElement e, string name)
+        => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+
+    private static int Int(JsonElement e, string name)
+        => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
+
+    private static Color ParseColor(string hex)
+    {
+        var s = (hex ?? "").Trim().TrimStart('#');
+        if (s.Length < 6) return new Color(0.5f, 0.5f, 0.5f, 1);
+        byte r = byte.Parse(s.Substring(0, 2), NumberStyles.HexNumber);
+        byte g = byte.Parse(s.Substring(2, 2), NumberStyles.HexNumber);
+        byte b = byte.Parse(s.Substring(4, 2), NumberStyles.HexNumber);
+        byte a = s.Length >= 8 ? byte.Parse(s.Substring(6, 2), NumberStyles.HexNumber) : (byte)255;
+        return new Color(r / 255f, g / 255f, b / 255f, a / 255f);
+    }
+}

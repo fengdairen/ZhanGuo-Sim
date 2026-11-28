@@ -57,6 +57,8 @@ src/ZhanGuo.Map/.godot/
 # 由 sync_game_data.py / bake_parcel_id.py 生成
 src/ZhanGuo.Map/data/
 src/ZhanGuo.Map/assets/map/
+# 字体 24 MB：与旧工程共用一份，由 prepare_map_project.py 复制，不重复入库
+src/ZhanGuo.Map/assets/fonts/
 # 由 bake_parcel_id.py 生成的一地一色图与体检报告（跑脚本重建）
 dist/map-parcels/
 .workbuddy/

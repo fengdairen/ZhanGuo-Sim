@@ -8,6 +8,7 @@ public partial class MainWindow : Window
 {
     private readonly string _repo = Repo.Locate();
     private readonly List<Button> _buttons = new();
+    private readonly string _logPath;
     private bool _busy;
 
     public int ButtonCount => _buttons.Count;
@@ -15,6 +16,20 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _logPath = System.IO.Path.Combine(_repo, ".cache", "launcher.log");
+        try
+        {
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(_logPath)!);
+        }
+        catch
+        {
+            // 日志写不进去不影响使用
+        }
+
+        // 标题里带构建时间：避免"开着旧实例不知道"（本机踩过）
+        var stamp = System.IO.File.GetLastWriteTime(typeof(MainWindow).Assembly.Location);
+        Title = $"战国演义 · 工具台（构建 {stamp:MM-dd HH:mm}）";
+
         RepoText.Text = "仓库：" + _repo;
         BuildTabs();
         RefreshStatus();
@@ -24,7 +39,7 @@ public partial class MainWindow : Window
             Runner.Cancel();
             Log("已请求中止");
         };
-        Log("工具台就绪。每个按钮的完整命令写在卡片下方；输出会进下面的日志。");
+        Log($"工具台就绪（{stamp:MM-dd HH:mm}）。每个按钮的完整命令写在卡片下方；输出会进下面的日志。");
     }
 
     private static readonly Brush Ink = new SolidColorBrush(Color.FromRgb(0x2B, 0x21, 0x18));
@@ -123,6 +138,22 @@ public partial class MainWindow : Window
         foreach (var b in _buttons) b.IsEnabled = false;
         Log("");
         Log($"=== {action.Group} / {action.Name} ===");
+
+        // 任何网页动作都先把网址放进剪贴板：浏览器万一没起来，Ctrl+V 一次就能到
+        var url = action.Steps.FirstOrDefault(s => s.Mode is StepMode.EnsureServer or StepMode.OpenUrl)?.Target;
+        if (!string.IsNullOrEmpty(url))
+        {
+            try
+            {
+                Clipboard.SetText(url);
+                Log($"网址已复制到剪贴板：{url}");
+            }
+            catch
+            {
+                // 剪贴板被别的程序占用时会失败，不影响主流程
+            }
+        }
+
         try
         {
             await Task.Run(() => Runner.RunAsync(action.Steps, Log));
@@ -155,7 +186,7 @@ public partial class MainWindow : Window
 
     private void OnClearLog(object sender, RoutedEventArgs e) => LogBox.Clear();
 
-    /// <summary>任意线程可调；UI 线程直接写，后台线程走 Dispatcher。</summary>
+    /// <summary>任意线程可调；UI 线程直接写，后台线程走 Dispatcher。同时落盘到 .cache/launcher.log。</summary>
     private void Log(string line)
     {
         if (!Dispatcher.CheckAccess())
@@ -163,7 +194,16 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(() => Log(line));
             return;
         }
-        LogBox.AppendText($"[{DateTime.Now:HH:mm:ss}] {line}{Environment.NewLine}");
+        var text = $"[{DateTime.Now:HH:mm:ss}] {line}{Environment.NewLine}";
+        LogBox.AppendText(text);
         LogBox.ScrollToEnd();
+        try
+        {
+            System.IO.File.AppendAllText(_logPath, text);
+        }
+        catch
+        {
+            // 日志文件写不进去就算了
+        }
     }
 }

@@ -4,9 +4,11 @@ using System.IO;
 namespace ZhanGuo.Launcher;
 
 /// <summary>
-/// 打开网页。不能只靠 ShellExecute：本机 http 关联指向 `E:\huohu\firefox.exe`（已不存在），
-/// Shell 会**静默失败**（不报错也不开窗）。所以优先直接拉起已知的 Edge/Chrome。
-/// 可用 ZHANGUO_BROWSER 指定浏览器 exe 覆盖。
+/// 打开网页。两个坑都要绕开：
+/// 1) 本机 http 关联指向已不存在的 `E:\huohu\firefox.exe`，ShellExecute 会**静默失败**；
+/// 2) 直接 `msedge.exe &lt;url&gt;` 在部分环境（沙箱 / 单实例交接）里会立刻退出、页面不加载。
+/// 所以用 `--app=&lt;url&gt;` 开一个独立窗口：不依赖关联、不经过单实例交接，窗口标题会带 URL。
+/// 默认 profile 起不来（沙箱里常见）时，退回工作区内的临时 profile。
 /// </summary>
 public static class Browser
 {
@@ -23,15 +25,24 @@ public static class Browser
     public static bool Open(string url, Action<string> log)
     {
         var forced = Environment.GetEnvironmentVariable("ZHANGUO_BROWSER");
+        var list = new List<(string Exe, string Name)>();
         if (!string.IsNullOrWhiteSpace(forced) && File.Exists(forced))
-            return Launch(forced, url, log, "ZHANGUO_BROWSER");
-
+            list.Add((forced, "ZHANGUO_BROWSER"));
         foreach (var exe in Candidates)
+            if (File.Exists(exe) && list.All(x => !string.Equals(x.Exe, exe, StringComparison.OrdinalIgnoreCase)))
+                list.Add((exe, Path.GetFileName(exe)));
+
+        foreach (var (exe, name) in list)
         {
-            if (File.Exists(exe)) return Launch(exe, url, log, Path.GetFileName(exe));
+            // 1) 默认 profile 的 app 窗口
+            if (TryApp(exe, url, null, log, name)) return true;
+            // 2) 工作区里的临时 profile（默认 profile 被锁/无写权限时）
+            var profile = Path.Combine(Repo.Locate(), ".cache", "browser-profile");
+            try { Directory.CreateDirectory(profile); } catch { }
+            if (TryApp(exe, url, profile, log, name + "（工作区 profile）")) return true;
         }
 
-        // 最后才退回系统关联（可能在个别机器上是好的）
+        // 3) 最后才退回系统关联（个别机器上是好的）
         try
         {
             Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
@@ -40,29 +51,40 @@ public static class Browser
         }
         catch (Exception ex)
         {
-            log($"✗ 没有可用的浏览器：{ex.Message}");
-            log($"  手动打开：{url}");
+            log($"✗ 没打开浏览器：{ex.Message}");
             return false;
         }
     }
 
-    private static bool Launch(string exe, string url, Action<string> log, string name)
+    private static bool TryApp(string exe, string url, string? profile, Action<string> log, string name)
     {
+        var psi = new ProcessStartInfo
+        {
+            FileName = exe,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        if (profile != null) psi.ArgumentList.Add($"--user-data-dir={profile}");
+        psi.ArgumentList.Add("--no-first-run");
+        psi.ArgumentList.Add("--no-default-browser-check");
+        psi.ArgumentList.Add($"--app={url}");
+
         try
         {
-            Process.Start(new ProcessStartInfo
+            var p = Process.Start(psi);
+            if (p == null) return false;
+            // 正常的话它会一直活着；1.5 s 内退出说明这条路走不通（profile 被锁等）
+            if (p.WaitForExit(1500))
             {
-                FileName = exe,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                ArgumentList = { url },
-            });
+                log($"  {name} --app 启动即退出（code={p.ExitCode}），换一种");
+                return false;
+            }
             log($"  用 {name} 打开 {url}");
             return true;
         }
         catch (Exception ex)
         {
-            log($"✗ {name} 启动失败：{ex.Message}");
+            log($"  {name} 启动失败：{ex.Message}");
             return false;
         }
     }

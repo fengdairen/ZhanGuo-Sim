@@ -1,0 +1,151 @@
+using System.IO;
+
+namespace ZhanGuo.Launcher;
+
+public enum StepMode
+{
+    /// <summary>跑命令并把 stdout/stderr 收进日志。</summary>
+    Capture,
+    /// <summary>另起窗口（Godot / 本地服务），输出不进本窗口。</summary>
+    Detach,
+    OpenUrl,
+    OpenFile,
+    OpenFolder,
+    /// <summary>若 127.0.0.1:8765 没起就拉起数据台，然后打开 Target 里的 URL。</summary>
+    EnsureServer,
+}
+
+public sealed record Step(StepMode Mode, string Target, string[]? Args = null);
+
+public sealed record LauncherAction(string Group, string Name, string Desc, Step[] Steps)
+{
+    public string PrimaryLabel =>
+        Steps.Length > 0 && Steps[0].Mode is StepMode.OpenFile or StepMode.OpenFolder or StepMode.OpenUrl or StepMode.EnsureServer
+            ? "打开"
+            : "运行";
+
+    public string CommandPreview => string.Join("  &&  ", Steps.Select(Preview));
+
+    private static string Preview(Step s)
+    {
+        var target = Path.GetFileName(s.Target);
+        if (target.Equals("python.exe", StringComparison.OrdinalIgnoreCase)) target = "python";
+        if (s.Mode is StepMode.OpenUrl or StepMode.EnsureServer) return s.Target;
+        if (s.Mode is StepMode.OpenFile or StepMode.OpenFolder) return $"explorer {s.Target}";
+        var args = string.Join(" ", s.Args ?? Array.Empty<string>());
+        return $"{target} {args}".Trim();
+    }
+}
+
+public static class Actions
+{
+    public const string GroupMap = "舆图 · 新";
+    public const string GroupBake = "烘焙与门禁";
+    public const string GroupEditors = "编辑器（网页）";
+    public const string GroupLegacy = "旧工程 · 对照";
+    public const string GroupDocs = "文档与维护";
+
+    public static readonly IReadOnlyList<string> Groups = new[]
+    {
+        GroupMap, GroupBake, GroupEditors, GroupLegacy, GroupDocs,
+    };
+
+    private const string ServerUrl = "http://127.0.0.1:8765";
+
+    public static IReadOnlyList<LauncherAction> All { get; } = Build();
+
+    private static List<LauncherAction> Build()
+    {
+        var repo = Repo.Locate();
+        var py = Repo.Python();
+        var godot = Repo.GodotConsole(repo);
+        var map = Path.Combine(repo, "src/ZhanGuo.Map");
+        var game = Path.Combine(repo, "src/ZhanGuo.Game");
+        var shots = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "Godot/app_userdata/战国演义 · 舆图");
+
+        var list = new List<LauncherAction>
+        {
+            // ---------------- 舆图 · 新 ----------------
+            new(GroupMap, "构建 + 启动（Debug）", "先 dotnet build Debug，再开 Godot；引擎只加载 Debug 程序集。",
+                new Step[]
+                {
+                    new(StepMode.Capture, "dotnet", new[] { "build", map, "-c", "Debug", "--nologo", "-v", "q" }),
+                    new(StepMode.Detach, godot, new[] { "--path", map, "--", "--center=6800,3700,1.0" }),
+                }),
+            new(GroupMap, "仅启动（不构建）", "代码没改时用；改动过就点上面那个。",
+                new[] { new Step(StepMode.Detach, godot, new[] { "--path", map, "--", "--center=6800,3700,1.0" }) }),
+            new(GroupMap, "冒烟（无头）", "校验资产/水系/城邑装载，应打印 MAP_SMOKE_OK parcels=107。",
+                new[] { new Step(StepMode.Capture, godot, new[] { "--headless", "--path", map, "--", "--map-smoke" }) }),
+            new(GroupMap, "性能基准（6 场景，600 帧）", "约 40 s；结果打印在本窗口，同时写 user://map_bench_parcel.txt。",
+                new[] { new Step(StepMode.Capture, godot, new[] { "--path", map, "--", "--map-bench", "--bench-frames=600" }) }),
+            new(GroupMap, "截图 · 地块区 1x", "固定视口截图，写到 user:// 下（见日志路径）。",
+                new[] { new Step(StepMode.Capture, godot, new[] { "--path", map, "--", "--map-shot", "--center=6800,3700,1.0", "--shot-name=launcher-1x" }) }),
+            new(GroupMap, "截图 · 一地一色", "按地块号上色的调试图，用来核对 ID 图。",
+                new[] { new Step(StepMode.Capture, godot, new[] { "--path", map, "--", "--map-shot", "--parcels", "--center=6800,3700,1.0", "--shot-name=launcher-parcels" }) }),
+            new(GroupMap, "打开工程目录", "src/ZhanGuo.Map", new[] { new Step(StepMode.OpenFolder, map) }),
+            new(GroupMap, "打开截图目录", "user:// 的物理位置（Godot app_userdata）。", new[] { new Step(StepMode.OpenFolder, shots) }),
+
+            // ---------------- 烘焙与门禁 ----------------
+            new(GroupBake, "一键重建（ID → 距离场 → 归属）", "约 40 s：bake_parcel_id + bake_parcel_dist + derive_parcel_owners。",
+                new Step[]
+                {
+                    new(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_parcel_id.py") }),
+                    new(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_parcel_dist.py") }),
+                    new(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/derive_parcel_owners.py") }),
+                }),
+            new(GroupBake, "只重建 ID 图 + 一地一色", "画完地块先跑这个（8 s），能立刻看一地一色图。",
+                new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_parcel_id.py") }) }),
+            new(GroupBake, "只重建距离场（含 G1'）", "28 s；G1' IoU 应 = 1.0000。",
+                new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_parcel_dist.py") }) }),
+            new(GroupBake, "G2' 国界门禁", "国界不落水 / 归属覆盖，离线断言，约 4 s。",
+                new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "v1122/03-门禁/audit_parcel_borders.py") }) }),
+            new(GroupBake, "地图数据体检", "audit_map_data.py：节点/人口/经济/归属的完整性。",
+                new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/audit_map_data.py") }) }),
+            new(GroupBake, "文档链接检查", "check_docs.py：相对链接必须能点开。",
+                new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/check_docs.py") }) }),
+            new(GroupBake, "公式校验（ZhanGuo.Verify）", "M0 的 284 项公式回归，exit 0 即通过。",
+                new[] { new Step(StepMode.Capture, "dotnet", new[] { "run", "--project", Path.Combine(repo, "src/ZhanGuo.Verify"), "--", repo }) }),
+            new(GroupBake, "打开门禁报告目录", "v1122/03-门禁/reports", new[] { new Step(StepMode.OpenFolder, Path.Combine(repo, "v1122/03-门禁/reports")) }),
+
+            // ---------------- 编辑器（网页） ----------------
+            new(GroupEditors, "启动数据台（首页）", "起本地服务并打开 127.0.0.1:8765；其余编辑器共用它。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/") }),
+            new(GroupEditors, "边界 / 地块编辑器", "画地块的地方（当前主战场）。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/border_editor.html") }),
+            new(GroupEditors, "河流描迹器", "river-editor：河网/湖泽/海岸描迹。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/river-editor/river_editor.html") }),
+            new(GroupEditors, "水文 / 湖泊编辑器", "water-editor。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/water-editor/index.html") }),
+            new(GroupEditors, "城邑编辑器", "city_editor：1040 城的增删改。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/city_editor.html") }),
+            new(GroupEditors, "地名表", "names.html。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/names.html") }),
+            new(GroupEditors, "人口表", "pop_table.html。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/pop_table.html") }),
+            new(GroupEditors, "矢量地图", "map-vector/map.html（河流/海岸/湖的矢量预览）。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-vector/map.html") }),
+
+            // ---------------- 旧工程 ----------------
+            new(GroupLegacy, "启动旧舆图（对照）", "src/ZhanGuo.Game，折线国界版；只用于同机 A/B，别再加功能。",
+                new Step[]
+                {
+                    new(StepMode.Capture, "dotnet", new[] { "build", game, "-c", "Debug", "--nologo", "-v", "q" }),
+                    new(StepMode.Detach, godot, new[] { "--path", game }),
+                }),
+            new(GroupLegacy, "重建旧位图（bake_map）", "旧链路产物（国界折线 25% 跳线，已判死）；只在做对照时跑。",
+                new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_map.py") }) }),
+
+            // ---------------- 文档与维护 ----------------
+            new(GroupDocs, "打开 docs/README", "文档索引。", new[] { new Step(StepMode.OpenFile, Path.Combine(repo, "docs/README.md")) }),
+            new(GroupDocs, "项目总览 00", "5 分钟接手。", new[] { new Step(StepMode.OpenFile, Path.Combine(repo, "docs/00-项目总览.md")) }),
+            new(GroupDocs, "42 号 · 地块 ID 与 P 社渲染器", "新工程的方案、门禁与实测。",
+                new[] { new Step(StepMode.OpenFile, Path.Combine(repo, "docs/3-工程/42-地块ID图与P社渲染器.md")) }),
+            new(GroupDocs, "AGENTS.md", "工作区约定。", new[] { new Step(StepMode.OpenFile, Path.Combine(repo, "AGENTS.md")) }),
+            new(GroupDocs, "打开仓库根目录", repo, new[] { new Step(StepMode.OpenFolder, repo) }),
+            new(GroupDocs, "git 状态", "改动/未跟踪文件。", new[] { new Step(StepMode.Capture, "git", new[] { "status", "--short" }) }),
+        };
+        return list;
+    }
+}

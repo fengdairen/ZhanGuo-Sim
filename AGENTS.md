@@ -38,8 +38,7 @@
 
 ```
 /
-├── 启动数据台.cmd / 重建地图.cmd    两个编辑期入口
-├── 构建地图位图.cmd / 启动地图阅览器.cmd  Godot 舆图入口
+├── 启动台.cmd                      唯一入口：构建并打开本地工具台（启动/烘焙/编辑器都在里面）
 ├── 备份.xlsm                       数据模板（只读参考，别改）
 ├── Godot_v4.7.2-stable_mono_win64/  Godot 4.7.2 .NET 版（181 MB，不进库）
 ├── assets/                         源图与 PSD（source/ 七张原图、ditu.psd，不进库）
@@ -51,17 +50,22 @@
 │   ├── ZhanGuo.Core/               纯公式（无 UI 依赖）
 │   ├── ZhanGuo.Workbench/          WPF 数据台（编辑期）
 │   ├── ZhanGuo.Verify/             校验器
+│   ├── ZhanGuo.Launcher/           本地工具台（WPF；根目录 启动台.cmd 就是它）
 │   ├── ZhanGuo.Game/               Godot 舆图·旧（折线国界，冻结对照）
 │   └── ZhanGuo.Map/                Godot 舆图·新（P 社方案：地块号+归属表+距离场）
 └── tools/
-    ├── pipeline/                   当前在用的脚本（31 个）
-    ├── smoke/                      冒烟测试（7 个）
-    └── legacy/                     历史脚本（47 个，不再维护）
+    ├── launcher/cmd-archive/        2026-11-29 归档的旧 .cmd（不再能直接跑）
+    ├── pipeline/                   当前在用的脚本
+    ├── smoke/                      冒烟测试
+    └── legacy/                     历史脚本（不再维护）
 ```
 
 **新增文件前先看 `docs/3-工程/33-目录结构.md`。**
 
 ## 构建与运行
+
+日常入口：双击 **`启动台.cmd`**（构建并打开 `src\ZhanGuo.Launcher`，32 个动作带状态提示与日志，见 `docs/3-工程/43`）。
+下面这些是它的等价手敲版，给脚本/自动化用。
 
 构建前必须重定向 .NET 的写目录（沙箱不允许写用户目录）：
 

@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Media;
@@ -10,11 +12,67 @@ namespace ZhanGuo.Launcher;
 
 public partial class App : Application
 {
+    private Mutex? _single;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         var repo = Repo.Locate();
 
+        // 启动探针：哪怕后面崩了，也能看出"进程到底起没起、崩在哪一步"
+        var bootLog = Path.Combine(repo, ".cache", "launcher-boot.log");
+        void Boot(string msg)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(bootLog)!);
+                File.AppendAllText(bootLog, $"[{DateTime.Now:HH:mm:ss.fff}] {msg}{Environment.NewLine}");
+            }
+            catch
+            {
+                // 写不进去就算了
+            }
+        }
+
+        try
+        {
+            Boot($"start pid={Environment.ProcessId} args=[{string.Join(" ", e.Args)}] repo={repo} cwd={Directory.GetCurrentDirectory()}");
+
+            // 单实例：第二次双击不再"杀掉/顶掉"第一个窗口，而是把它叫到前台。
+            _single = new Mutex(true, @"Local\ZhanGuo.Launcher.Single", out var isFirst);
+            if (!isFirst && !e.Args.Contains("--selftest") && !e.Args.Contains("--smoke-ui")
+                && !e.Args.Contains("--screenshot") && e.Args.All(a => !a.StartsWith("--run-action=")))
+            {
+                Boot("another instance is running -> activate it and exit");
+                ActivateExisting();
+                Shutdown(0);
+                return;
+            }
+
+            DispatcherUnhandledException += (_, args) =>
+            {
+                Boot("DISPATCHER EXCEPTION " + args.Exception);
+                MessageBox.Show(args.Exception.ToString(), "工具台出错", MessageBoxButton.OK, MessageBoxImage.Error);
+                args.Handled = true;
+            };
+            AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+            {
+                Boot("UNHANDLED " + args.ExceptionObject);
+            };
+
+            OnStartupCore(e, repo, Boot);
+        }
+        catch (Exception ex)
+        {
+            Boot("STARTUP FAILED " + ex);
+            MessageBox.Show(ex.ToString(), "工具台启动失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown(1);
+        }
+    }
+
+    private void OnStartupCore(StartupEventArgs e, string repo, Action<string> boot)
+    {
+        boot("startup core");
         var shotArg = e.Args.FirstOrDefault(a => a.StartsWith("--screenshot="));
         if (shotArg != null)
         {
@@ -115,6 +173,36 @@ public partial class App : Application
             return;
         }
 
-        new MainWindow().Show();
+        var mainWindow = new MainWindow();
+        mainWindow.Show();
+        boot("window shown");
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    /// <summary>第二次双击时把已有窗口叫到前台，而不是再开一个/顶掉它。</summary>
+    private static void ActivateExisting()
+    {
+        try
+        {
+            var self = Environment.ProcessPath ?? "";
+            foreach (var p in Process.GetProcessesByName("ZhanGuo.Launcher"))
+            {
+                if (p.Id == Environment.ProcessId) continue;
+                var h = p.MainWindowHandle;
+                if (h == IntPtr.Zero) continue;
+                ShowWindow(h, 9);   // SW_RESTORE
+                SetForegroundWindow(h);
+                return;
+            }
+        }
+        catch
+        {
+            // 权限不足时静默放弃：已有实例还在，用户自己点任务栏
+        }
     }
 }

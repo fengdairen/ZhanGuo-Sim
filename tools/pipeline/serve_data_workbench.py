@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 WEB = ROOT / "dist"            # 服务整个 dist/，页面才能相对取到 ../map-review/ditu.png
 EDITOR = ROOT / "dist" / "river-editor"
 DATA = ROOT / "data" / "map" / "rivers" / "river_segments.json"
+ACCESS = ROOT / ".cache" / "data_server_access.log"
 VEC = ROOT / "data" / "map" / "vector"
 CITY_STATE = ROOT / "data" / "map" / "_editor" / "city_state.json"
 CITY_BACKUP = ROOT / "data" / "map" / "_editor" / "_backup"
@@ -144,9 +145,17 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*a, directory=str(WEB), **kw)
 
     def log_message(self, fmt, *args):
-        # 只打写盘与错误，静态请求太吵
+        # 全部请求追加到 .cache/data_server_access.log（排查"浏览器到底有没有连上来"）
+        line = "%s %s %s" % (time.strftime("%H:%M:%S"), self.address_string(), fmt % args)
+        try:
+            ACCESS.parent.mkdir(parents=True, exist_ok=True)
+            with ACCESS.open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except Exception:
+            pass
+        # 控制台只打写盘与错误，静态请求太吵
         if "/api/save" in (self.path or "") or str(args[1] if len(args) > 1 else "").startswith("4"):
-            sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+            sys.stderr.write(line + "\n")
 
     def _json(self, obj, code=200):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")

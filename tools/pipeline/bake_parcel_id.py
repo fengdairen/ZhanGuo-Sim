@@ -296,6 +296,8 @@ def main() -> int:
     ap.add_argument("--visual-width", type=int, default=VIS_W)
     ap.add_argument("--no-labels", action="store_true")
     ap.add_argument("--no-visual", action="store_true")
+    ap.add_argument("--no-canvas-1x", action="store_true",
+                    help="不输出 9101×8509 的一地一色图（默认输出，可与画布像素 1:1 叠图核对）")
     args = ap.parse_args()
 
     t0 = time.time()
@@ -335,6 +337,12 @@ def main() -> int:
         ext.save(OUT_VISUAL / "parcel_id_visual_extent.png", optimize=True)
         print(f"extent {esize[0]}x{esize[1]}  "
               f"{(OUT_VISUAL / 'parcel_id_visual_extent.png').stat().st_size/1e6:.2f} MB")
+
+        if not args.no_canvas_1x:
+            c1 = draw_parcels(claims, canvas, canvas, colorize=True)
+            c1.save(OUT_VISUAL / "parcel_id_visual_1x.png", optimize=True)
+            print(f"canvas1x {canvas[0]}x{canvas[1]}  "
+                  f"{(OUT_VISUAL / 'parcel_id_visual_1x.png').stat().st_size/1e6:.2f} MB")
 
     # 5) 报告
     add = []

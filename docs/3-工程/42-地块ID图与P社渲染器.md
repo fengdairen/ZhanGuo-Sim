@@ -76,9 +76,17 @@ MapView
 | **G4** 视觉基线 | 4 固定视口截图 | fit / 1x / 1.5x 鲁齐界 / 选中鲁 / 一地一色，五张在 `.cache/appdata/.../map_shot_g4-*.png` |
 | **G5** 性能 | 6 场景 p95 ≤ 8.5 ms、>16.67 ms ≤1% | **未达绝对阈值**，见下表 |
 
-### G5 实测（1600×900，RTX 4060 Laptop，关 VSync，Debug 程序集，600 帧/场景）
+### 截图（1600×900 视口，2026-11-29）
 
-| 场景 | 新工程 p95 | 旧工程同机 p95 | over60（新） |
+| 视口 | 图 |
+|---|---|
+| 全图 fit（107 块只占 3.14%，其余是陆地底色） | ![fit](img/parcel-map-fit.png) |
+| 1x 齐地（同国内部地块细线） | ![1x](img/parcel-map-1x.png) |
+| 1.5x 鲁/齐国界 | ![border](img/parcel-map-border.png) |
+| 选中鲁（国界按观察方国色加粗） | ![select](img/parcel-map-select.png) |
+| 一地一色调试（按地块号取色） | ![parcels](img/parcel-map-idcolors.png) |
+
+### G5 实测（1600×900，RTX 4060 Laptop，关 VSync，Debug 程序集，600 帧/场景）| 场景 | 新工程 p95 | 旧工程同机 p95 | over60（新） |
 |---|---:|---:|---:|
 | fit | 9.04 | 8.40 | 6/600 |
 | 1x | 8.85 | 10.16 | 0/600 |

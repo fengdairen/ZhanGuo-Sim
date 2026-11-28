@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace ZhanGuo.Launcher;
 
@@ -40,6 +42,7 @@ public static class Runner
                 StepMode.OpenFile => OpenPath(step.Target, log),
                 StepMode.OpenFolder => OpenFolder(step.Target, log),
                 StepMode.EnsureServer => await EnsureServerAsync(step.Target, log).ConfigureAwait(false),
+                StepMode.StopServer => StopServer(log),
                 _ => 0,
             };
             if (code != 0)
@@ -112,17 +115,7 @@ public static class Runner
 
     private static int OpenUrl(string url, Action<string> log)
     {
-        try
-        {
-            Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
-            log($"  打开 {url}");
-            return 0;
-        }
-        catch (Exception ex)
-        {
-            log($"✗ {ex.Message}");
-            return -1;
-        }
+        return Browser.Open(url, log) ? 0 : -1;
     }
 
     private static int OpenPath(string path, Action<string> log)
@@ -165,13 +158,13 @@ public static class Runner
         }
     }
 
-    private static bool PortOpen(int port)
+    private static bool PortOpen(int port, int timeoutMs = 1200)
     {
         try
         {
             using var c = new TcpClient();
             var task = c.ConnectAsync("127.0.0.1", port);
-            return task.Wait(300) && c.Connected;
+            return task.Wait(timeoutMs) && c.Connected;
         }
         catch
         {
@@ -179,26 +172,107 @@ public static class Runner
         }
     }
 
+    /// <summary>数据台的 stdout/stderr 落到这里，起不来时看它。</summary>
+    public static string ServerLogPath => Path.Combine(Repo.Locate(), ".cache", "data_server.log");
+
     private static async Task<int> EnsureServerAsync(string url, Action<string> log)
     {
         if (!PortOpen(8765))
         {
-            var script = Path.Combine(Repo.Locate(), "tools/pipeline/serve_data_workbench.py");
+            var repo = Repo.Locate();
+            var script = Path.Combine(repo, "tools/pipeline/serve_data_workbench.py");
             if (!File.Exists(script))
             {
                 log($"✗ 缺少 {script}");
                 return -1;
             }
-            Detach(new Step(StepMode.Detach, Repo.Python(), new[] { script, "--port", "8765" }), log);
-            for (var i = 0; i < 30 && !PortOpen(8765); i++) await Task.Delay(200).ConfigureAwait(false);
-            if (!PortOpen(8765))
+            Directory.CreateDirectory(Path.Combine(repo, ".cache"));
+            // 用 `start /min` 把服务扔进独立的最小化控制台：退出启动台后它仍在；
+            // 关掉那个最小化窗口（或在工具台点「停止数据台」）才停。
+            var psi = new ProcessStartInfo
             {
-                log("✗ 数据台 3 s 内没起来，看它的控制台窗口");
+                FileName = "cmd.exe",
+                UseShellExecute = true,
+                WindowStyle = ProcessWindowStyle.Minimized,
+                WorkingDirectory = repo,
+                Arguments = $"/c start \"ZhanGuo 数据台\" /min cmd /c \"\"{Repo.Python()}\" -u \"{script}\" "
+                            + $"--port 8765 >> \"{ServerLogPath}\" 2>&1\"",
+            };
+            try
+            {
+                Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                log($"✗ 数据台启动失败：{ex.Message}");
                 return -1;
             }
-            log("  数据台已启动：127.0.0.1:8765");
+
+            for (var i = 0; i < 40 && !PortOpen(8765); i++) await Task.Delay(200).ConfigureAwait(false);
+            if (!PortOpen(8765))
+            {
+                log($"✗ 数据台 8 s 内没起来，看日志：{ServerLogPath}");
+                return -1;
+            }
+            log($"  数据台已启动：127.0.0.1:8765（日志 {ServerLogPath}）");
         }
         return OpenUrl(url, log);
+    }
+
+    /// <summary>同步跑一个短命令并取 stdout（状态探测/停服务用）。</summary>
+    private static string? Capture(string workDir, string exe, string[] args, int timeoutMs)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = exe,
+                WorkingDirectory = workDir,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi);
+            if (p == null) return null;
+            var text = p.StandardOutput.ReadToEnd();
+            if (!p.WaitForExit(timeoutMs))
+            {
+                try { p.Kill(); } catch { }
+            }
+            return text;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>停掉监听 8765 的进程（netstat 找 PID → taskkill）。</summary>
+    private static int StopServer(Action<string> log)
+    {
+        var outp = Capture(Repo.Locate(), "netstat", new[] { "-ano", "-p", "tcp" }, 5000) ?? "";
+        var pids = new HashSet<int>();
+        foreach (var line in outp.Split('\n'))
+        {
+            if (!line.Contains(":8765", StringComparison.Ordinal)) continue;
+            if (!line.Contains("LISTENING", StringComparison.OrdinalIgnoreCase)) continue;
+            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 4 && int.TryParse(parts[^1], out var pid) && pid > 0) pids.Add(pid);
+        }
+        if (pids.Count == 0)
+        {
+            log("  8765 上没有监听进程");
+            return 0;
+        }
+        foreach (var pid in pids)
+        {
+            var r = Capture(Repo.Locate(), "taskkill", new[] { "/F", "/PID", pid.ToString() }, 5000) ?? "";
+            log($"  taskkill {pid}: {r.Trim()}");
+        }
+        log($"  已停止 PID {string.Join(",", pids)}");
+        return 0;
     }
 }
 
@@ -262,8 +336,28 @@ public static class StatusProbe
     {
         var borders = Path.Combine(repo, "data/map/borders.json");
         var id = Path.Combine(repo, "src/ZhanGuo.Map/assets/map/parcel_id_8192.png.bin");
+        var src = Path.Combine(repo, "src/ZhanGuo.Map/assets/map/parcel_source.txt");
         if (!File.Exists(borders)) return "缺 borders.json";
         if (!File.Exists(id)) return "未烘焙";
+
+        // 优先比内容哈希：mtime 会被 git/存档之类的无关操作碰到，不能当真
+        if (File.Exists(src))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(src));
+                var recorded = doc.RootElement.GetProperty("sha256").GetString();
+                var actual = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(borders))).ToLowerInvariant();
+                return string.Equals(recorded, actual, StringComparison.OrdinalIgnoreCase)
+                    ? "最新"
+                    : "需重烘（borders.json 已改）";
+            }
+            catch
+            {
+                // 记录文件坏了就退回 mtime 判断
+            }
+        }
+
         var b = File.GetLastWriteTime(borders);
         var i = File.GetLastWriteTime(id);
         return b > i.AddSeconds(1) ? $"需重烘（borders {b:MM-dd HH:mm} > ID {i:MM-dd HH:mm}）" : "最新";

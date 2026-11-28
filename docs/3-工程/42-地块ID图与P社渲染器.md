@@ -1,6 +1,6 @@
 # 42 · 地块 ID 图与 P 社渲染器（新工程 `src/ZhanGuo.Map`）
 
-> 状态：**P1 烘焙 + P2 渲染跑通**（2026-11-29，用编辑器里已画的 **107 块**样板验证）。
+> 状态：**P1 烘焙 + P2 渲染跑通**（2026-11-29，用编辑器里已画的地块验证；写文档时 107 块，随后长到 108 块）。
 > 方案依据 [../../v1122/01-路线/11-P社方案-渲染与数据模型.md](../../v1122/01-路线/11-P社方案-渲染与数据模型.md)，路线 [10](../../v1122/01-路线/10-生产路线v2.md)。
 > 旧渲染器 `src/ZhanGuo.Game` **冻结不删**，只作同机 A/B 与旧截图基线；折线国界链路（`MapBorderMesh` / `nation_borders.txt`）在新工程里**不存在**。
 
@@ -130,7 +130,7 @@ Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe --path src\Zha
 ..._console.exe --path src\ZhanGuo.Map -- --map-shot --parcels --center=6800,3700,1.0   # 一地一色
 ```
 
-冒烟输出（当前）：`MAP_SMOKE_OK parcels=107 owned=107 nations_used=7 id=8192x7659 texel=1.1110 sea=1 lakes=31 rivers=182 coast=3 cities=1040 nations=29`
+冒烟输出（2026-11-29 00:38，地块长到 108 块后）：`MAP_SMOKE_OK parcels=108 owned=108 nations_used=7 id=8192x7659 texel=1.1110 sea=1 lakes=31 rivers=182 coast=3 cities=1040 nations=29`
 
 ## 7. 代码/脚本位置
 

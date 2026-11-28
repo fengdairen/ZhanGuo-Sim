@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import colorsys
 import csv
+import hashlib
 import io
 import json
 import sys
@@ -314,6 +315,15 @@ def main() -> int:
     raw = _png_bytes(img)
     (OUT_ASSETS / "parcel_id_8192.png.bin").write_bytes(raw)
     print(f"parcel_id {id_size[0]}x{id_size[1]}  png={len(raw)/1e6:.2f} MB  {time.time()-t0:.1f}s")
+
+    # 1b) 记下源文件哈希：启动台靠它判断"地块改过、图没重烘"（mtime 会被无关操作碰到）
+    (OUT_ASSETS / "parcel_source.txt").write_text(
+        json.dumps({"source": "data/map/borders.json",
+                    "sha256": hashlib.sha256(BORDERS.read_bytes()).hexdigest(),
+                    "parcels": len(claims),
+                    "generatedAt": time.strftime("%Y-%m-%dT%H:%M:%S")},
+                   ensure_ascii=False, indent=1),
+        encoding="utf-8")
 
     # 2) 调色板 + 清单
     write_palette(claims)

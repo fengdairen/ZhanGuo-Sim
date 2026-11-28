@@ -13,6 +13,8 @@ public enum StepMode
     OpenFolder,
     /// <summary>若 127.0.0.1:8765 没起就拉起数据台，然后打开 Target 里的 URL。</summary>
     EnsureServer,
+    /// <summary>停掉监听 8765 的进程（数据台跑旧版本/卡住时用）。</summary>
+    StopServer,
 }
 
 public sealed record Step(StepMode Mode, string Target, string[]? Args = null);
@@ -32,6 +34,7 @@ public sealed record LauncherAction(string Group, string Name, string Desc, Step
         if (target.Equals("python.exe", StringComparison.OrdinalIgnoreCase)) target = "python";
         if (s.Mode is StepMode.OpenUrl or StepMode.EnsureServer) return s.Target;
         if (s.Mode is StepMode.OpenFile or StepMode.OpenFolder) return $"explorer {s.Target}";
+        if (s.Mode == StepMode.StopServer) return "netstat :8765 → taskkill";
         var args = string.Join(" ", s.Args ?? Array.Empty<string>());
         return $"{target} {args}".Trim();
     }
@@ -126,6 +129,10 @@ public static class Actions
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/pop_table.html") }),
             new(GroupEditors, "矢量地图", "map-vector/map.html（河流/海岸/湖的矢量预览）。",
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-vector/map.html") }),
+            new(GroupEditors, "停止数据台（8765）", "服务卡住、或它是在旧目录里起的（页面 404）时用。",
+                new[] { new Step(StepMode.StopServer, "8765") }),
+            new(GroupEditors, "打开数据台日志", "服务端的 stdout/stderr，起不来时先看这个。",
+                new[] { new Step(StepMode.OpenFile, Path.Combine(repo, ".cache/data_server.log")) }),
 
             // ---------------- 旧工程 ----------------
             new(GroupLegacy, "启动旧舆图（对照）", "src/ZhanGuo.Game，折线国界版；只用于同机 A/B，别再加功能。",

@@ -53,6 +53,7 @@ public partial class MainWindow : Window
         foreach (var group in Actions.Groups)
         {
             var panel = new StackPanel { Margin = new Thickness(2) };
+            if (group == Actions.GroupEditors) panel.Children.Add(BuildServerBar());
             foreach (var action in Actions.All.Where(a => a.Group == group))
             {
                 panel.Children.Add(BuildRow(action));
@@ -66,6 +67,88 @@ public partial class MainWindow : Window
             };
             Tabs.Items.Add(new TabItem { Header = group, Content = scroll });
         }
+    }
+
+    private TextBox _urlBox = null!;
+
+    /// <summary>编辑器页顶部的数据台地址：能选、能复制、能交给已运行的 Edge。</summary>
+    private Border BuildServerBar()
+    {
+        _urlBox = new TextBox
+        {
+            Text = "http://127.0.0.1:8765/",
+            IsReadOnly = true,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 14,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(6, 4, 6, 4),
+            Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xFD, 0xF7)),
+            BorderBrush = Line,
+        };
+
+        var copy = new Button
+        {
+            Content = "复制网址",
+            Margin = new Thickness(8, 0, 0, 0),
+            Padding = new Thickness(12, 6, 12, 6),
+        };
+        copy.Click += (_, _) =>
+        {
+            try
+            {
+                Clipboard.SetText(_urlBox.Text);
+                Log("已复制：" + _urlBox.Text);
+            }
+            catch (Exception ex)
+            {
+                Log("复制失败：" + ex.Message);
+            }
+        };
+
+        var handoff = new Button
+        {
+            Content = "交给已运行的 Edge",
+            Margin = new Thickness(8, 0, 0, 0),
+            Padding = new Thickness(12, 6, 12, 6),
+        };
+        handoff.Click += (_, _) =>
+        {
+            Log("交给浏览器：" + _urlBox.Text);
+            Browser.Handoff(_urlBox.Text, Log);
+        };
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_urlBox, 0);
+        Grid.SetColumn(copy, 1);
+        Grid.SetColumn(handoff, 2);
+        grid.Children.Add(_urlBox);
+        grid.Children.Add(copy);
+        grid.Children.Add(handoff);
+
+        var stack = new StackPanel();
+        stack.Children.Add(grid);
+        stack.Children.Add(new TextBlock
+        {
+            Text = "脚本启动的 Edge 在本机渲染不出页面（实测空白），所以先自己开一个 Edge 并保持运行，再点下面的动作或「交给已运行的 Edge」；没反应就「复制网址」粘到地址栏。",
+            FontSize = 12,
+            Foreground = Muted,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 6, 0, 0),
+        });
+
+        return new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xF7, 0xE4)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0xE0, 0xC8, 0x9A)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 0, 0, 10),
+            Child = stack,
+        };
     }
 
     private Border BuildRow(LauncherAction action)
@@ -143,6 +226,7 @@ public partial class MainWindow : Window
         var url = action.Steps.FirstOrDefault(s => s.Mode is StepMode.EnsureServer or StepMode.OpenUrl)?.Target;
         if (!string.IsNullOrEmpty(url))
         {
+            if (_urlBox != null) _urlBox.Text = url;
             try
             {
                 Clipboard.SetText(url);

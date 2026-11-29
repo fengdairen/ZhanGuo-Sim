@@ -137,9 +137,12 @@ public partial class MapView : Control
         uniform vec4 ink = vec4(0.16, 0.12, 0.08, 0.48);
 
         void fragment() {
+            // COLOR 是输入（含 sprite 的 modulate），覆盖前先把 alpha 存下来，
+            // 否则 _hatch.Modulate 的淡入完全不生效（就是"瞬间出现"的原因）
+            float mod_a = COLOR.a;
             float m = texture(hatch_mask, UV).r;
             if (m <= 0.004) discard;
-            COLOR = vec4(ink.rgb, ink.a * m);
+            COLOR = vec4(ink.rgb, ink.a * m * mod_a);
         }
         """;
 

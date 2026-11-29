@@ -30,7 +30,9 @@ public static class Browser
         {
             if (TryProtocol(EdgeProtocol + url, "已运行的 Edge", log)) return true;
             if (TryHandoffSpawn(EdgePath(), url, log)) return true;
-            log("  Edge 在跑，但交接没成功（会被沙箱挡）；请 Ctrl+V 粘贴剪贴板里的网址");
+            log("  Edge 在跑，但交接没成功；请 Ctrl+V 粘贴剪贴板里的网址");
+            log("  （若 Edge 是「以管理员身份运行」的，普通进程无法把网址交给它：");
+            log("    Edge 会提示“现有实例正在以提升的权限运行”，点“是”用普通权限重启即可）");
             return false;
         }
         if (IsRunning("chrome"))

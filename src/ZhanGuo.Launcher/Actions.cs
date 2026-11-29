@@ -15,6 +15,8 @@ public enum StepMode
     EnsureServer,
     /// <summary>停掉监听 8765 的进程（数据台跑旧版本/卡住时用）。</summary>
     StopServer,
+    /// <summary>以管理员运行一个 .cmd（会弹 UAC）。只给"修系统关联"这种一次性动作用。</summary>
+    RunElevated,
 }
 
 public sealed record Step(StepMode Mode, string Target, string[]? Args = null);
@@ -35,6 +37,7 @@ public sealed record LauncherAction(string Group, string Name, string Desc, Step
         if (s.Mode is StepMode.OpenUrl or StepMode.EnsureServer) return s.Target;
         if (s.Mode is StepMode.OpenFile or StepMode.OpenFolder) return $"explorer {s.Target}";
         if (s.Mode == StepMode.StopServer) return "netstat :8765 → taskkill";
+        if (s.Mode == StepMode.RunElevated) return $"runas {Path.GetFileName(s.Target)}";
         var args = string.Join(" ", s.Args ?? Array.Empty<string>());
         return $"{target} {args}".Trim();
     }
@@ -152,6 +155,10 @@ public static class Actions
             new(GroupDocs, "AGENTS.md", "工作区约定。", new[] { new Step(StepMode.OpenFile, Path.Combine(repo, "AGENTS.md")) }),
             new(GroupDocs, "打开仓库根目录", repo, new[] { new Step(StepMode.OpenFolder, repo) }),
             new(GroupDocs, "git 状态", "改动/未跟踪文件。", new[] { new Step(StepMode.Capture, "git", new[] { "status", "--short" }) }),
+            new(GroupDocs, "修复浏览器关联（UAC）", "本机 http 关联指向已删除的 Firefox；这个脚本把 ProgId 指回 Edge。可还原。",
+                new[] { new Step(StepMode.RunElevated, Path.Combine(repo, "修复浏览器关联.cmd")) }),
+            new(GroupDocs, "还原浏览器关联（UAC）", "删除上一步创建的 per-user ProgId。",
+                new[] { new Step(StepMode.RunElevated, Path.Combine(repo, "修正浏览器关联-还原.cmd")) }),
         };
         return list;
     }

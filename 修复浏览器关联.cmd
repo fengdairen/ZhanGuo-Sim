@@ -3,10 +3,13 @@ setlocal
 cd /d "%~dp0"
 
 rem Repair the broken http/https handler on this machine.
-rem Current state: UserChoice -> FirefoxURL-F5C03364E3C153A5 -> "E:\huohu\firefox.exe" (file missing),
-rem so every "open link" silently does nothing.
-rem This script rewrites that ProgId's open command to Microsoft Edge (per-user, reversible).
-rem Requires administrator only because writing HKCU\Software\Classes is blocked for normal processes here.
+rem State found on 2026-11-29:
+rem   UserChoice -> FirefoxURL-F5C03364E3C153A5  (http and https both)
+rem   but that ProgId does NOT exist anywhere (Firefox was removed),
+rem   so every "open link" silently does nothing.
+rem This script creates HKCU\Software\Classes\<ProgId>\shell\open\command -> Edge.
+rem Per-user, and fully reversible with 修正浏览器关联-还原.cmd.
+rem Needs administrator only because writing HKCU\Software\Classes is blocked for normal processes here.
 
 net session >nul 2>&1
 if errorlevel 1 (
@@ -30,11 +33,17 @@ echo.
 echo    ProgId : %PROGID%
 echo    Edge   : %EDGE%
 echo.
-echo Current command:
-reg query "HKCU\Software\Classes\%PROGID%\shell\open\command" /ve 2>nul
+
+echo Current state:
+reg query "HKCU\Software\Classes\%PROGID%\shell\open\command" /ve >nul 2>&1
+if errorlevel 1 (
+  echo   key not present  ^(this is exactly why links do nothing^)
+) else (
+  reg query "HKCU\Software\Classes\%PROGID%\shell\open\command" /ve
+  reg query "HKCU\Software\Classes\%PROGID%\shell\open\command" /ve > "%USERPROFILE%\zhanhuo-browser-assoc-backup.txt" 2>&1
+  echo   saved to %USERPROFILE%\zhanhuo-browser-assoc-backup.txt
+)
 echo.
-echo Backing up to  %%USERPROFILE%%\zhanhuo-browser-assoc-backup.txt ...
-reg query "HKCU\Software\Classes\%PROGID%\shell\open\command" /ve > "%USERPROFILE%\zhanhuo-browser-assoc-backup.txt" 2>&1
 
 echo Writing new command ...
 reg add "HKCU\Software\Classes\%PROGID%\shell\open\command" /ve /t REG_SZ /d "\"%EDGE%\" --single-argument \"%%1\"" /f >nul
@@ -44,10 +53,12 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo New command:
+echo New value:
 reg query "HKCU\Software\Classes\%PROGID%\shell\open\command" /ve
 echo.
-echo Done. Open any http link (or click a web action in the launcher) to test.
-echo Rollback: run  修正浏览器关联-还原.cmd
+echo Expected:  "%EDGE%" --single-argument "%%1"
+echo.
+echo Done. Test: click any web action in the launcher, or any http link.
+echo Rollback: run 修正浏览器关联-还原.cmd  ^(as administrator^)
 echo.
 pause

@@ -1,15 +1,15 @@
 using System.Diagnostics;
 using System.IO;
+using Microsoft.Win32;
 
 namespace ZhanGuo.Launcher;
 
 /// <summary>
 /// 打开网页。本机实测的结论（2026-11-29）：
 /// 1) http 关联指向 `E:\huohu\firefox.exe`（已不存在），ShellExecute 静默失败；
-/// 2) 从脚本里启动的 Edge **能取到 HTML 但渲染进程不工作**（JS 不执行、页面空白），
-///    用户自己打开的 Edge 却正常；
-/// 3) `--app=` 能开窗口，但同样是空白，属于"开了更糟"。
-/// 所以默认不自己起浏览器：只做两件事——交给已在运行的 Edge（协议交接）+ 复制网址。
+///    → 用 修复浏览器关联.cmd 把 ProgId 指回 Edge 之后，ShellExecute 最可靠（由 Explorer 拉起浏览器）。
+/// 2) 从脚本里启动的 Edge **能取到 HTML 但渲染进程不工作**（JS 不执行、页面空白）；
+/// 3) 所以默认不自己起浏览器：关联健康就走 ShellExecute，否则尝试交接给已运行的 Edge，最后靠剪贴板。
 /// 设 ZHANGUO_SPAWN_BROWSER=1 才恢复"自己起一个窗口"的旧行为。
 /// </summary>
 public static class Browser
@@ -22,6 +22,17 @@ public static class Browser
     {
         if (Environment.GetEnvironmentVariable("ZHANGUO_SPAWN_BROWSER") == "1")
             return SpawnAppWindow(url, log);
+
+        // 关联修好之后，ShellExecute 会由 Explorer 直接开浏览器，绕开本进程的限制。
+        if (AssociationHealthy(out var detail))
+        {
+            if (TryShell(url, log)) return true;
+            log($"  系统关联可用（{detail}），但 ShellExecute 没成功");
+        }
+        else
+        {
+            log($"  系统 http 关联不可用（{detail}）；可运行「修复浏览器关联（UAC）」一次性修好");
+        }
 
         if (IsRunning("msedge"))
         {
@@ -45,6 +56,66 @@ public static class Browser
         File.Exists(@"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
             ? @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
             : @"C:\Program Files\Microsoft\Edge\Application\msedge.exe";
+
+    private static bool TryShell(string url, Action<string> log)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+            log("  已交给系统打开（由 Explorer 启动浏览器）");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log($"  ShellExecute 失败：{ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>看 http 的 UserChoice ProgId 最终解析到什么程序，且该程序是否存在。</summary>
+    private static bool AssociationHealthy(out string detail)
+    {
+        detail = "";
+        try
+        {
+            using var choice = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice");
+            var progId = choice?.GetValue("ProgId") as string;
+            if (string.IsNullOrEmpty(progId))
+            {
+                detail = "没有 UserChoice";
+                return false;
+            }
+
+            using var cmdKey = Registry.ClassesRoot.OpenSubKey(progId + @"\shell\open\command");
+            var command = cmdKey?.GetValue(null) as string;
+            if (string.IsNullOrEmpty(command))
+            {
+                detail = $"{progId} 没有 open command（Firefox 卸载后残留）";
+                return false;
+            }
+
+            var exe = command.Trim();
+            if (exe.StartsWith('"'))
+            {
+                var end = exe.IndexOf('"', 1);
+                if (end > 1) exe = exe[1..end];
+            }
+            else
+            {
+                var sp = exe.IndexOf(' ');
+                if (sp > 0) exe = exe[..sp];
+            }
+
+            detail = $"{progId} → {exe}";
+            return File.Exists(exe);
+        }
+        catch (Exception ex)
+        {
+            detail = ex.Message;
+            return false;
+        }
+    }
 
     /// <summary>直接起 msedge.exe &lt;url&gt;：已运行实例会接管并退出（exit 0）。</summary>
     private static bool TryHandoffSpawn(string exe, string url, Action<string> log)

@@ -43,6 +43,7 @@ public static class Runner
                 StepMode.OpenFolder => OpenFolder(step.Target, log),
                 StepMode.EnsureServer => await EnsureServerAsync(step.Target, log).ConfigureAwait(false),
                 StepMode.StopServer => StopServer(log),
+                StepMode.RunElevated => RunElevated(step.Target, log),
                 _ => 0,
             };
             if (code != 0)
@@ -119,6 +120,33 @@ public static class Runner
         catch (Exception ex)
         {
             log($"✗ {ex.Message}");
+            return -1;
+        }
+    }
+
+    /// <summary>以管理员身份运行一个 .cmd：UAC 会弹一次，用户点"是"。</summary>
+    private static int RunElevated(string path, Action<string> log)
+    {
+        if (!File.Exists(path))
+        {
+            log($"✗ 文件不存在：{path}");
+            return -1;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = path,
+                UseShellExecute = true,
+                Verb = "runas",
+                WorkingDirectory = Repo.Locate(),
+            });
+            log("  已请求管理员权限：请在 UAC 窗口点“是”，脚本会在新窗口里跑完并 pause");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            log($"✗ 提权被取消或失败：{ex.Message}");
             return -1;
         }
     }

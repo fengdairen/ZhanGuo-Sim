@@ -48,12 +48,12 @@ public static class Actions
     public const string GroupMap = "舆图 · 新";
     public const string GroupBake = "烘焙与门禁";
     public const string GroupEditors = "编辑器（网页）";
-    public const string GroupLegacy = "旧工程 · 对照";
+    public const string GroupLegacy = "归档 · 旧工具";
     public const string GroupDocs = "文档与维护";
 
     public static readonly IReadOnlyList<string> Groups = new[]
     {
-        GroupMap, GroupBake, GroupEditors, GroupLegacy, GroupDocs,
+        GroupMap, GroupBake, GroupEditors, GroupDocs, GroupLegacy,
     };
 
     private const string ServerUrl = "http://127.0.0.1:8765";
@@ -125,9 +125,7 @@ public static class Actions
                 new[] { new Step(StepMode.Capture, "dotnet", new[] { "run", "--project", Path.Combine(repo, "src/ZhanGuo.Verify"), "--", repo }) }),
             new(GroupBake, "打开门禁报告目录", "v1122/03-门禁/reports", new[] { new Step(StepMode.OpenFolder, Path.Combine(repo, "v1122/03-门禁/reports")) }),
 
-            // ---------------- 编辑器（网页） ----------------
-            new(GroupEditors, "启动数据台（首页）", "起本地服务并打开 127.0.0.1:8765；其余编辑器共用它。",
-                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/") }),
+            // ---------------- 编辑器（网页，保留） ----------------
             new(GroupEditors, "边界 / 地块编辑器", "画地块的地方（当前主战场）；生成地块后会弹窗用城内城邑命名。",
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/border_editor.html") }),
             new(GroupEditors, "地块归属控制台", "选国家 → 左键单击/滑动分配，右键单击取消，右键/中键拖动平移。",
@@ -136,18 +134,22 @@ public static class Actions
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/river-editor/river_editor.html") }),
             new(GroupEditors, "水文 / 湖泊编辑器", "water-editor。",
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/water-editor/index.html") }),
-            new(GroupEditors, "城邑编辑器", "city_editor：1040 城的增删改。",
-                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/city_editor.html") }),
-            new(GroupEditors, "地名表", "names.html。",
-                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/names.html") }),
-            new(GroupEditors, "人口表", "pop_table.html。",
-                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/pop_table.html") }),
-            new(GroupEditors, "矢量地图", "map-vector/map.html（河流/海岸/湖的矢量预览）。",
-                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-vector/map.html") }),
             new(GroupEditors, "停止数据台（8765）", "服务卡住、或它是在旧目录里起的（页面 404）时用。",
                 new[] { new Step(StepMode.StopServer, "8765") }),
             new(GroupEditors, "打开数据台日志", "服务端的 stdout/stderr，起不来时先看这个。",
                 new[] { new Step(StepMode.OpenFile, Path.Combine(repo, ".cache/data_server.log")) }),
+
+            // ---------------- 归档（旧工具，不再维护） ----------------
+            new(GroupLegacy, "数据台首页（旧）", "dist/index.html：旧入口页，现在只作对照。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/") }),
+            new(GroupLegacy, "城邑编辑器（弃用）", "city_editor：按城维护的旧归属思路；现在按地块归属。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/city_editor.html") }),
+            new(GroupLegacy, "地名表（旧）", "names.html。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/names.html") }),
+            new(GroupLegacy, "人口表（旧）", "pop_table.html。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/pop_table.html") }),
+            new(GroupLegacy, "矢量地图（旧）", "map-vector/map.html（河流/海岸/湖的矢量预览）。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-vector/map.html") }),
 
             // ---------------- 旧工程 ----------------
             new(GroupLegacy, "启动旧舆图（对照）", "src/ZhanGuo.Game，折线国界版；只用于同机 A/B，别再加功能。",

@@ -3,178 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>战国演义 · 数据台</title>
+<title>战国演义 · 当前工具</title>
 <style>
-  :root{
-    --paper:#f3e8cf; --card:#faf3e2; --ink:#33241a; --line:rgba(120,90,56,.30);
-    --desk:#54483a; --accent:#2d5d80; --dim:#8a7350;
-  }
+  :root{--paper:#f3e8cf;--card:#faf3e2;--ink:#2b2118;--muted:#756450;--line:#cdbb9a;--accent:#8b2e2e}
   *{box-sizing:border-box}
-  html,body{margin:0;min-height:100%}
-  body{
-    background:var(--desk);
-    font:15px/1.7 "Songti SC","SimSun",serif;color:var(--ink);
-    padding:34px 20px 46px;display:flex;justify-content:center;
-  }
-  .sheet{
-    width:min(1120px,100%);background:var(--paper);border-radius:3px;
-    box-shadow:0 18px 60px rgba(0,0,0,.45), 0 0 0 1px rgba(0,0,0,.2);
-    padding:34px 40px 30px;position:relative;
-  }
-  .sheet::before{
-    content:"";position:absolute;inset:0;border-radius:3px;pointer-events:none;
-    background:
-      radial-gradient(circle at 18% 12%, rgba(255,250,235,.55), transparent 42%),
-      radial-gradient(circle at 84% 88%, rgba(190,165,120,.20), transparent 46%);
-  }
-  header{position:relative;display:flex;align-items:flex-end;gap:14px;
-    border-bottom:2px solid var(--line);padding-bottom:14px}
-  h1{font-size:27px;margin:0;letter-spacing:4px;font-weight:600}
-  .sub{color:var(--dim);font-size:13px;letter-spacing:1px}
-  .status{margin-left:auto;font-size:12.5px;color:var(--dim);text-align:right;line-height:1.5}
-  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#b9a583;margin-right:6px;vertical-align:1px}
-  .dot.on{background:#3f8f6a} .dot.off{background:#b0503c}
-
-  .flow{position:relative;display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin:34px 0 8px}
-  .step{position:relative;padding:0 18px;transition:transform .15s}
-  .step:hover{transform:translateY(-2px)}
-  .step + .step::before{
-    content:"";position:absolute;left:0;top:20px;width:12px;height:1px;
-    background:linear-gradient(90deg,rgba(120,90,56,0),rgba(120,90,56,.5));
-  }
-  .step + .step::after{
-    content:"";position:absolute;left:8px;top:17px;width:6px;height:6px;
-    border-top:1px solid rgba(120,90,56,.55);border-right:1px solid rgba(120,90,56,.55);
-    transform:rotate(45deg);
-  }
-  .num{
-    width:40px;height:40px;border-radius:50%;border:1px solid var(--line);
-    display:flex;align-items:center;justify-content:center;
-    font-size:17px;color:var(--accent);background:rgba(250,243,226,.92);
-    margin-bottom:14px;
-  }
-  .step h2{font-size:17px;margin:0 0 4px;letter-spacing:2px;font-weight:600}
-  .step h2 a{color:var(--accent);text-decoration:none;border-bottom:1px solid transparent}
-  .step h2 a:hover{border-bottom-color:var(--accent)}
-  .stat{font-size:12.5px;color:var(--dim);margin:2px 0 8px;letter-spacing:.5px;min-height:20px}
-  .stat b{color:var(--ink);font-weight:600}
-  .desc{font-size:13px;color:#5d4c37;line-height:1.75;min-height:78px}
-  .file{font-family:Consolas,monospace;font-size:11px;color:#9a8464;margin-top:6px;word-break:break-all}
-
-  h3{font-size:12px;letter-spacing:4px;color:var(--dim);font-weight:400;
-    margin:30px 0 10px;border-top:1px solid var(--line);padding-top:16px}
-  .aux{display:flex;gap:26px;flex-wrap:wrap;font-size:13px}
-  .aux a{color:var(--accent);text-decoration:none;border-bottom:1px solid rgba(45,93,128,.3)}
-  .aux a:hover{border-bottom-color:var(--accent)}
-  .aux span{color:#9a8464;font-family:Consolas,monospace;font-size:11px;margin-left:6px}
-
-  .note{margin-top:26px;padding:12px 16px;border-left:3px solid var(--accent);
-    background:rgba(45,93,128,.06);font-size:12.5px;color:#5a4a34;line-height:1.9}
-  code{background:rgba(120,90,56,.12);padding:1px 6px;border-radius:3px;font-size:12px}
-  footer{margin-top:18px;font-size:11.5px;color:#9a8464;border-top:1px solid var(--line);padding-top:12px}
-  @media (max-width:860px){
-    .flow{grid-template-columns:1fr;gap:18px}
-    .step{padding:0}
-    .step + .step::before,.step + .step::after{display:none}
-    .desc{min-height:0}
-  }
+  body{margin:0;padding:48px 24px;background:var(--paper);color:var(--ink);
+    font:15px/1.6 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif}
+  h1{font-size:22px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:24px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;max-width:860px}
+  a.card{display:block;background:var(--card);border:1px solid var(--line);border-radius:10px;
+    padding:14px 16px;color:inherit;text-decoration:none}
+  a.card:hover{border-color:var(--accent);background:#f7ead0}
+  a.card b{display:block;font-size:15px;margin-bottom:2px}
+  a.card span{font-size:12px;color:var(--muted)}
+  .note{margin-top:26px;font-size:12px;color:var(--muted);max-width:860px}
+  code{background:#eaddc0;border-radius:3px;padding:0 4px}
 </style>
 </head>
 <body>
-<div class="sheet">
-  <header>
-    <div>
-      <h1>战国演义 · 数据台</h1>
-      <div class="sub">BC 390 · 单机战国文字国策 · 地图数据流水线</div>
-    </div>
-    <div class="status" id="svc"><span class="dot"></span>检测本地服务…</div>
-  </header>
-
-  <div class="flow">
-    <div class="step">
-      <div class="num">一</div>
-      <h2><a href="river-editor/river_editor.html">描迹水系</a></h2>
-      <div class="stat" id="s1">—</div>
-      <div class="desc">画河流、湖泽、海岸线。类型（干流 / n 级支流 / 岔流 / 运河）自动判定，线宽只看水量。</div>
-      <div class="file">data/map/rivers/river_segments.json</div>
-    </div>
-
-    <div class="step">
-      <div class="num">二</div>
-      <h2><a href="map-review/border_editor.html">划定疆域</a></h2>
-      <div class="stat" id="s2">—</div>
-      <div class="desc">边界线两端吸附到水系，缺口由海岸、河流、湖泊自动补全成封闭疆域；指定国家，圈内城邑自动归属。</div>
-      <div class="file">data/map/borders.json → ownership.csv</div>
-    </div>
-
-    <div class="step">
-      <div class="num">三</div>
-      <h2><a href="map-review/city_editor.html">校对城邑</a></h2>
-      <div class="stat" id="s3">—</div>
-      <div class="desc">在矢量底图上核对城池的位置、人口、等级。归属只读，来自上一步的疆域。</div>
-      <div class="file">nodes.csv / populations.csv</div>
-    </div>
-
-    <div class="step">
-      <div class="num">四</div>
-      <h2><a href="map-vector/map.html">生成舆图</a></h2>
-      <div class="stat" id="s4">—</div>
-      <div class="desc">海面、河网、湖泽、国界与国号、城邑、部族合成一张图。源数据一变，打开即是最新。</div>
-      <div class="file">dist/map-vector/map.html</div>
-    </div>
-  </div>
-
-  <h3>辅助工具</h3>
-  <div class="aux">
-    <a href="map-review/names.html">地名勘误<span>nodes.csv</span></a>
-    <a href="map-review/pop_table.html">人群库<span>populations.csv</span></a>
-    <a href="water-editor/index.html">水量调节（舆图联动）<span>river_segments.json</span></a>
-  </div>
-
-  <div class="note">
-    <b>只用这一个入口</b>：<code>启动数据台.cmd</code> 起本地服务并打开本页。
-    经服务打开时，描迹、疆域、城邑的改动都<b>自动存盘</b>；舆图在被访问时自动重建，
-    不需要手动同步。<br>
-    <b>离线出图</b>：<code>重建地图.cmd</code> 生成一份自带数据的静态 HTML。
-  </div>
-
-  <footer>
-    数据体检 <code>python tools\pipeline\audit_map_data.py</code> ·
-    存档 <code>python tools\pipeline\make_archive.py</code> ·
-    文档 <code>docs/2-数据/25</code>、<code>27</code>、<code>23</code>
-  </footer>
+<h1>战国演义 · 当前工具</h1>
+<div class="sub">只列现在还在维护的页面；旧页面仍在磁盘上，可在启动台的「归档 · 旧工具」里打开。</div>
+<div class="grid">
+  <a class="card" href="map-review/border_editor.html"><b>边界 / 地块编辑器</b><span>画地块；生成后弹窗命名</span></a>
+  <a class="card" href="map-review/parcel_owners.html"><b>地块归属控制台</b><span>选国家，左键刷、右键擦</span></a>
+  <a class="card" href="river-editor/river_editor.html"><b>河流描迹器</b><span>河网 / 湖泽 / 海岸</span></a>
+  <a class="card" href="water-editor/index.html"><b>水文 / 湖泊编辑器</b><span>水量与湖泊参数</span></a>
 </div>
-
-<script>
-(async function(){
-  const el = document.getElementById('svc');
-  const set = (ok, text) => {
-    el.innerHTML = '<span class="dot ' + (ok ? 'on' : 'off') + '"></span>' + text;
-  };
-  if (location.protocol === 'file:'){ set(false, '直接打开的本地文件'); return; }
-  const j = async (u) => { try{ const r = await fetch(u, {cache:'no-store'}); return r.ok ? r.json() : null; }catch(e){ return null; } };
-
-  const [ping, vec, bor, own] = await Promise.all([
-    j('/api/ping'), j('/api/vector'), j('/api/borders/load'), j('/api/ownership/load')
-  ]);
-  set(!!ping, ping ? '本地服务在线 · 改动自动存盘' : '本地服务未响应');
-
-  if (vec){
-    document.getElementById('s1').innerHTML =
-      '河段 <b>' + (vec.rivers||[]).length + '</b> · 湖泽 <b>' + (vec.lakes||[]).length +
-      '</b> · 岸线 <b>' + (vec.coasts||[]).length + '</b>';
-  }
-  if (bor){
-    const e = (bor.edges||[]).length, r = (bor.realms||[]).length;
-    const named = (bor.realms||[]).filter(x => x.nation).length;
-    document.getElementById('s2').innerHTML =
-      '边界 <b>' + e + '</b> 段 · 疆域 <b>' + r + '</b> 块（已定国 <b>' + named + '</b>）';
-  }
-  if (own && own.owner){
-    document.getElementById('s3').innerHTML = '已归属 <b>' + Object.keys(own.owner).length + '</b> / 1040 城';
-  }
-  document.getElementById('s4').innerHTML = '打开即最新 · 自动重建';
-})();
-</script>
+<div class="note">
+  已退役（仍可直接访问，但不再维护）：<code>map-review/city_editor.html</code>（按城的归属，已改为按地块）、
+  <code>map-review/names.html</code>、<code>map-review/pop_table.html</code>、<code>map-vector/map.html</code>。
+</div>
 </body>
 </html>

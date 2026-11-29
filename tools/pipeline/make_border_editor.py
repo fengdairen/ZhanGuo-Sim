@@ -115,6 +115,7 @@ TPL = r"""<!DOCTYPE html>
   #layers label input[type=range]{flex:1;min-width:0;height:14px;accent-color:#7a5a2a}
   #layers .pc{width:26px;text-align:right;color:#8a7350;font-size:11px;flex:none}
   #side{top:12px;right:12px;width:326px;bottom:52px;overflow:auto;padding:0 0 10px;z-index:6}
+  #listBox{max-height:300px;overflow:auto;padding-right:4px}
   #side h2{font-size:12px;letter-spacing:2px;color:#8a7350;font-weight:400;
     margin:0;padding:10px 14px 6px;border-bottom:1px solid var(--line)}
   .fld{display:flex;align-items:center;gap:8px;padding:6px 14px}
@@ -1889,8 +1890,17 @@ function renderRealmBox(){
       dropRealm(r);
     };
     fillRealmCount(r);
+    // 每次换选地块，把侧边栏滚到"地块"这一段（清单太长，否则要手动往回滚）
+    if (S._shownRealm !== r.id){
+      S._shownRealm = r.id;
+      requestAnimationFrame(() => {
+        const side = $('side'); if (!side) return;
+        side.scrollTo({ top: Math.max(0, box.offsetTop - 8), behavior: 'smooth' });
+      });
+    }
     return;
   }
+  S._shownRealm = null;
   if (!ids.length){ box.innerHTML = '<div class="hint">选中若干边界线后按 <b>5</b>（生成地块），系统会用周围水系补全缺口；开「严格闭环」则只认你画的边。</div>'; return; }
   box.innerHTML = '<div class="hint">已选 <b>' + ids.length + '</b> 条边界线。按 <b>5</b> 生成地块。</div>';
 }

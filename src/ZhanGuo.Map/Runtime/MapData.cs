@@ -227,6 +227,18 @@ public sealed class MapData
         return texture;
     }
 
+    /// <summary>国界颜色（RGB）：两侧国色各半再压暗，4096 宽。</summary>
+    public Texture2D? LoadBorderColorTexture()
+    {
+        var path = "res://assets/map/parcel_border_color_8192.png.bin";
+        if (!Godot.FileAccess.FileExists(path)) return null;
+        var image = DecodePng(path);
+        if (image == null) return null;
+        var texture = ImageTexture.CreateFromImage(image);
+        image.Dispose();
+        return texture;
+    }
+
     /// <summary>边界掩码（R8）：烘焙期画好的地块线/国界线，带抗锯齿；湖内已剪断。</summary>
     public Texture2D? LoadBorderMaskTexture()
     {

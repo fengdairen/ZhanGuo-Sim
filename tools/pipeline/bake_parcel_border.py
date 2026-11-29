@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""烘焙边界掩码：parcel_border_mask_8192.png.bin（R8，alpha）
+"""烘焙边界：掩码（三通道）+ 国界颜色（两国国色混合压暗）
 
-按 P 社那条链路（Imperator: Rome 的官方文章）：
-  边界不是在运行时"找像素边"，而是**烘焙期**把几何画成掩码纹理，
-  运行时 shader 只采样一张图，颜色/宽度都由这张图决定。
+设计参考：
+  * P 社 Imperator: Rome 的官方文章——边界是"烘焙期画好的掩码"，运行时只采样；
+  * 我国地图国界符号——国界 = 粗实线 + 晕边，省界 = 细线。
 
-这里的具体做法：
-  * 形状来自 borders.json 的矢量环（天然平滑，不跟位图阶梯）；
-  * 每条线段中点两侧各采样一次 ID/归属，判断是"国界"还是"地块线"（烘焙期分类，运行时零判断）；
-  * 线段中点落在湖/海里就跳过 —— 湖压地块的接缝处不画线；
-  * 用 3x 超采样的 tile 画线再降采样，得到抗锯齿的线（不是 1px 硬线）。
+产物：
+  parcel_border_mask_16384.png.bin   RGBA：R 地块线 / G 国界核心 / B 国界晕边
+  parcel_border_color_4096.png.bin   RGB：国界颜色 = 两侧国色各半再压暗
+
+折点处理：连续同类段合成一条折线，用 PIL 的 joint="curve" 一次性画（圆角接头），
+不再逐段拼接，所以拐角平滑、晕边连续。
 
 用法：
     & "<python>" tools/pipeline/bake_parcel_border.py
@@ -31,14 +32,19 @@ REPO = Path(__file__).resolve().parents[2]
 ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
 BORDERS = REPO / "data/map/borders.json"
 OWNERS = REPO / "src/ZhanGuo.Map/assets/map/parcel_owners.csv"  # 含 nation_index
+NATIONS = REPO / "data/map/nations.json"
 LAKES = REPO / "data/map/vector/lakes_drawn.json"
 
-SS = 3                 # 每边超采样倍数
-WIDTH = 16384          # 掩码宽度（ID 图 8192，这里翻倍）
-W_INTERNAL_WORLD = 1.2     # 世界像素（地块线）
-W_NATIONAL_WORLD = 2.4     # 世界像素（国界）
-A_INTERNAL = 150       # 0..255
-A_NATIONAL = 240
+WIDTH = 16384
+SS = 3
+W_INTERNAL_WORLD = 1.2
+W_NATIONAL_WORLD = 2.4
+W_HALO_WORLD = 6.0
+A_INTERNAL = 170
+A_NATIONAL = 255
+A_HALO = 95
+COLOR_WIDTH = 8192
+DARKEN = 0.58
 
 
 def decode_ids(raw: bytes) -> np.ndarray:
@@ -76,6 +82,15 @@ def in_poly(x: float, y: float, ring: np.ndarray) -> bool:
     return inside
 
 
+def dilate(mask: np.ndarray) -> np.ndarray:
+    out = mask.copy()
+    out[1:, :] |= mask[:-1, :]
+    out[:-1, :] |= mask[1:, :]
+    out[:, 1:] |= mask[:, :-1]
+    out[:, :-1] |= mask[:, 1:]
+    return out
+
+
 def main() -> int:
     t0 = time.time()
     meta = json.loads((ASSETS / "parcel_meta.txt").read_text(encoding="utf-8"))
@@ -92,23 +107,48 @@ def main() -> int:
     own = {}
     with OWNERS.open(encoding="utf-8-sig", newline="") as fh:
         for r in csv.DictReader(fh):
-            pid = int(str(r["parcel_id"]).lstrip("pP"))
-            own[pid] = int(r.get("nation_index") or 0)
+            own[int(str(r["parcel_id"]).lstrip("pP"))] = int(r.get("nation_index") or 0)
     lut = np.zeros(65536, dtype=np.uint8)
     for pid, n in own.items():
         lut[pid] = n
+
+    nations = json.loads(NATIONS.read_text(encoding="utf-8"))["nations"]
+    by_id = {n.get("id"): n for n in nations}
+    palette = np.zeros((256, 3), dtype=np.float32)
+    # nations.json 里没有 index 字段时，用 assets/map/nations.txt 的索引
+    txt = ASSETS / "nations.txt"
+    if txt.exists():
+        for n in json.loads(txt.read_text(encoding="utf-8")).get("nations", []):
+            idx = int(n.get("index") or 0)
+            if idx <= 0:
+                continue
+            hx = (n.get("color") or "#888888").lstrip("#")
+            if len(hx) == 6:
+                palette[idx] = [int(hx[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
+    else:
+        for i, n in enumerate(nations[:255], start=1):
+            hx = (n.get("color") or "#888888").lstrip("#")
+            if len(hx) == 6:
+                palette[i] = [int(hx[j:j + 2], 16) / 255.0 for j in (0, 2, 4)]
 
     lakes = load_lakes()
     claims = [c for c in json.loads(BORDERS.read_text(encoding="utf-8"))["claims"] if c.get("ring")]
     print(f"claims {len(claims)} lakes {len(lakes)}")
 
-    mask_in = np.zeros((h, w), dtype=np.uint8)
-    mask_nat = np.zeros((h, w), dtype=np.uint8)
-    mask_nat_wide = np.zeros((h, w), dtype=np.uint8)
-    px = WIDTH / canvas[0]        # 1 世界像素 = 多少掩码 texel
+    px = w / canvas[0]
     w_int = W_INTERNAL_WORLD * px
     w_nat = W_NATIONAL_WORLD * px
-    step = scale          # 世界像素 → 掩码 texel
+    w_halo = W_HALO_WORLD * px
+
+    mask_in = np.zeros((h, w), dtype=np.uint8)
+    mask_nat = np.zeros((h, w), dtype=np.uint8)
+    mask_halo = np.zeros((h, w), dtype=np.uint8)
+    cs = COLOR_WIDTH
+    ch = round(canvas[1] * cs / canvas[0])
+    color_img = Image.new("RGB", (cs, ch), (0, 0, 0))
+    color_dr = ImageDraw.Draw(color_img)
+    cscale = cs / canvas[0]
+    px_c = cs / canvas[0]
 
     def owner_at(wx: float, wy: float) -> int:
         tx = int(round(wx * id_scale))
@@ -116,69 +156,103 @@ def main() -> int:
         if tx < 0 or ty < 0 or tx >= id_w or ty >= id_h:
             return -1
         pid = int(ids[ty, tx])
-        if pid <= 0 or pid >= 1500:      # 0=海，1500+ = 湖
+        if pid <= 0 or pid >= 1500:
             return 0
         return int(lut[pid])
 
-    def draw_seg(x0, y0, x1, y1, width, alpha, national, wide=False):
-        pad = width + 2
-        bx0 = max(0, int(min(x0, x1) - pad)); bx1 = min(w, int(max(x0, x1) + pad) + 2)
-        by0 = max(0, int(min(y0, y1) - pad)); by1 = min(h, int(max(y0, y1) + pad) + 2)
+    def stamp(target: np.ndarray, pts: list[tuple[float, float]], width: float, alpha: int):
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        pad = width + 3
+        bx0 = max(0, int(min(xs) - pad)); bx1 = min(w, int(max(xs) + pad) + 2)
+        by0 = max(0, int(min(ys) - pad)); by1 = min(h, int(max(ys) + pad) + 2)
         if bx0 >= bx1 or by0 >= by1:
             return
         tw, th = (bx1 - bx0) * SS, (by1 - by0) * SS
         tile = Image.new("L", (tw, th), 0)
         dr = ImageDraw.Draw(tile)
-        dr.line([((x0 - bx0) * SS, (y0 - by0) * SS), ((x1 - bx0) * SS, (y1 - by0) * SS)],
-                fill=alpha, width=max(1, int(round(width * SS))))
-        small = np.asarray(tile, dtype=np.uint16).reshape(by1 - by0, SS, bx1 - bx0, SS)
-        small = (small.sum(axis=(1, 3)) // (SS * SS)).astype(np.uint8)
-        target = mask_nat_wide if wide else (mask_nat if national else mask_in)
+        seq = [((x - bx0) * SS, (y - by0) * SS) for x, y in pts]
+        dr.line(seq, fill=alpha, width=max(1, int(round(width * SS))), joint="curve")
+        arr = np.asarray(tile, dtype=np.uint16).reshape(by1 - by0, SS, bx1 - bx0, SS)
+        small = (arr.sum(axis=(1, 3)) // (SS * SS)).astype(np.uint8)
         sub = target[by0:by1, bx0:bx1]
         np.maximum(sub, small, out=sub)
 
-    segs = 0
+    drawn = 0
     for c in claims:
-        rings = [c.get("ring")] + list(c.get("holes") or [])
-        for ring in rings:
+        for ring in [c.get("ring")] + list(c.get("holes") or []):
             if not ring or len(ring) < 3:
                 continue
             n = len(ring)
+            cls: list[str | None] = []
+            near: list[tuple[int, int]] = []
             for i in range(n):
                 ax, ay = ring[i]
                 bx, by = ring[(i + 1) % n]
                 mx, my = (ax + bx) * 0.5, (ay + by) * 0.5
-                # 落在湖里：跳过（湖压地块，接缝不画线）
                 if any(in_poly(mx, my, lk) for lk in lakes):
+                    cls.append(None)
+                    near.append((-1, -1))
                     continue
                 dx, dy = bx - ax, by - ay
                 L = (dx * dx + dy * dy) ** 0.5 or 1.0
                 nx, ny = -dy / L, dx / L
-                probe = 4.0              # 世界像素偏移（两侧各 4px）
-                nL = owner_at(mx + nx * probe, my + ny * probe)
-                nR = owner_at(mx - nx * probe, my - ny * probe)
+                nL = owner_at(mx + nx * 4.0, my + ny * 4.0)
+                nR = owner_at(mx - nx * 4.0, my - ny * 4.0)
+                near.append((nL, nR))
                 if nL <= 0 or nR <= 0:
-                    continue             # 水/海岸/无主：不画
-                if nL == nR:
-                    draw_seg(ax * scale, ay * scale, bx * scale, by * scale, w_int, A_INTERNAL, False)
+                    cls.append(None)
+                elif nL == nR:
+                    cls.append("in")
                 else:
-                    draw_seg(ax * scale, ay * scale, bx * scale, by * scale, w_nat, A_NATIONAL, True)
-                    # 晕边：比核心宽 3 倍、alpha 低，做出"粗线 + 外晕"的国界观感
-                    draw_seg(ax * scale, ay * scale, bx * scale, by * scale, 7.0 * px, 120, True, wide=True)
-                segs += 1
+                    cls.append("nat")
+            i = 0
+            while i < n:
+                if cls[i] is None:
+                    i += 1
+                    continue
+                j = i
+                while j + 1 < n and cls[j + 1] == cls[i]:
+                    j += 1
+                pts = [(ring[k][0] * scale, ring[k][1] * scale) for k in range(i, min(j + 2, n))]
+                if len(pts) >= 2:
+                    if cls[i] == "nat":
+                        stamp(mask_nat, pts, w_nat, A_NATIONAL)
+                        stamp(mask_halo, pts, w_halo, A_HALO)
+                        nL, nR = near[i]
+                        if 0 < nL < 256 and 0 < nR < 256:
+                            c = (palette[nL] + palette[nR]) * 0.5 * DARKEN
+                            rgb = tuple(int(max(0, min(1, v)) * 255) for v in c)
+                            seq = [(x * cscale, y * cscale) for x, y in
+                                   [(ring[k][0], ring[k][1]) for k in range(i, min(j + 2, n))]]
+                            color_dr.line(seq, fill=rgb,
+                                          width=max(1, int(round(6.0 * px_c))), joint="curve")
+                    else:
+                        stamp(mask_in, pts, w_int, A_INTERNAL)
+                    drawn += 1
+                i = j + 1
 
-    print(f"segments drawn {segs}  {time.time()-t0:.1f}s")
+    print(f"polylines drawn {drawn}  {time.time()-t0:.1f}s")
+
     rgba = np.zeros((h, w, 4), dtype=np.uint8)
     rgba[:, :, 0] = mask_in
     rgba[:, :, 1] = mask_nat
-    rgba[:, :, 2] = mask_nat_wide
+    rgba[:, :, 2] = mask_halo
     rgba[:, :, 3] = 255
     buf = io.BytesIO()
     Image.fromarray(rgba, "RGBA").save(buf, format="PNG", optimize=True)
     raw = buf.getvalue()
     (ASSETS / f"parcel_border_mask_{WIDTH}.png.bin").write_bytes(raw)
-    print(f"parcel_border_mask png={len(raw)/1e6:.2f} MB  in={int((mask_in>0).sum())} nat={int((mask_nat>0).sum())}  "
-          f"{time.time()-t0:.1f}s")
+    print(f"border_mask png={len(raw)/1e6:.2f} MB  in={int((mask_in>0).sum())} "
+          f"nat={int((mask_nat>0).sum())} halo={int((mask_halo>0).sum())}")
+
+    # ---- 国界颜色（已在上面的折线循环里画好）----
+    buf2 = io.BytesIO()
+    color_img.save(buf2, format="PNG", optimize=True)
+    raw2 = buf2.getvalue()
+    (ASSETS / f"parcel_border_color_{cs}.png.bin").write_bytes(raw2)
+    print(f"border_color {cs}x{ch}  png={len(raw2)/1e6:.2f} MB  {time.time()-t0:.1f}s")
+    return 0
     return 0
 
 

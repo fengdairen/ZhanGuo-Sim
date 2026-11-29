@@ -134,6 +134,7 @@ public partial class MapView : Control
 
         // 三通道：R 地块线、G 国界(细)、B 国界(远看加宽)。HOI4 规则：省界随缩放淡出，国界一直在。
         uniform sampler2D border_mask : filter_linear, repeat_disable;
+        uniform sampler2D border_color_tex : filter_linear, repeat_disable;
         uniform float internal_vis = 1.0;
         uniform float national_vis = 1.0;
         uniform float national_wide = 0.0;
@@ -144,7 +145,10 @@ public partial class MapView : Control
             // 国界 = 细核心 + 宽晕边；晕边永远在，核心随缩放淡出（远看只剩晕带）
             float a = m.r * internal_vis + m.g * national_vis + m.b * national_wide * 0.85;
             if (a <= 0.004) discard;
-            COLOR = vec4(border_color, a);
+            // 国界颜色：两侧国色各半再压暗；没有颜色图时退回墨色
+            vec3 col = texture(border_color_tex, UV).rgb;
+            if (col.r + col.g + col.b < 0.02) col = border_color;
+            COLOR = vec4(col, a);
         }
         """;
 
@@ -350,6 +354,7 @@ public partial class MapView : Control
         _borderMat.SetShaderParameter("width_px", 2.8f);
         _borderMat.SetShaderParameter("internal_alpha", _internalAlpha);
         _borderMat.SetShaderParameter("border_mask", _data.LoadBorderMaskTexture());
+        _borderMat.SetShaderParameter("border_color_tex", _data.LoadBorderColorTexture());
         _borderMat.SetShaderParameter("selected_nation", -1);
         _borderMat.SetShaderParameter("zoom", 1.0f);
 

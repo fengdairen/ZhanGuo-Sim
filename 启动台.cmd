@@ -1,12 +1,17 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+
+rem Keep dotnet away from %USERPROFILE%: in restricted environments MSBuild cannot
+rem create its temp dir under %LOCALAPPDATA%. Everything goes into .cache instead.
+set "DOTNET_CLI_HOME=%~dp0.cache\dotnet"
+set "NUGET_PACKAGES=%~dp0.nuget\packages"
+set "TEMP=%~dp0.cache\temp"
+set "TMP=%~dp0.cache\temp"
 set DOTNET_CLI_UI_LANGUAGE=en
+if not exist "%~dp0.cache\temp" mkdir "%~dp0.cache\temp"
 
-rem NOTE: keep this file pure ASCII. cmd.exe reads .cmd in the OEM codepage (GBK),
-rem so UTF-8 Chinese comments get split into bogus commands and the script dies early.
-
-rem Already running: just bring it to front (no kill, no rebuild).
+rem Already running: only bring it to front (no kill, no rebuild).
 rem After changing code run:  %~nx0 /rebuild
 tasklist /FI "IMAGENAME eq ZhanGuo.Launcher.exe" 2>nul | find /I "ZhanGuo.Launcher.exe" >nul
 if not errorlevel 1 (

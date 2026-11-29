@@ -87,6 +87,18 @@ public static class Runner
             psi.StandardErrorEncoding = Encoding.UTF8;
             psi.Environment["PYTHONIOENCODING"] = "utf-8";
             psi.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
+            // MSBuild 默认在 %LOCALAPPDATA%\Temp 建临时目录；受限环境下会被拒绝
+            // （MSB1025 / UnauthorizedAccessException）。统一挪进工作区。
+            var cache = Path.Combine(Repo.Locate(), ".cache");
+            var temp = Path.Combine(cache, "temp");
+            try { Directory.CreateDirectory(temp); } catch { }
+            psi.Environment["TEMP"] = temp;
+            psi.Environment["TMP"] = temp;
+            if (Path.GetFileName(target).StartsWith("dotnet", StringComparison.OrdinalIgnoreCase))
+            {
+                psi.Environment["DOTNET_CLI_HOME"] = Path.Combine(cache, "dotnet");
+                psi.Environment["NUGET_PACKAGES"] = Path.Combine(Repo.Locate(), ".nuget", "packages");
+            }
             if (IsGodot(target)) psi.Environment["APPDATA"] = GodotAppData();
         }
         foreach (var a in args ?? Array.Empty<string>()) psi.ArgumentList.Add(a);

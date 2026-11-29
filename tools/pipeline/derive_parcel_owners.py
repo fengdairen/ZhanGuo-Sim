@@ -37,6 +37,62 @@ OUT_REPORT = REPO / "dist/map-parcels/parcel_owners_report.txt"
 
 RES = 4096  # 归属回填用 4096 分辨率（旧国号图就是这个尺寸）
 
+# 权威归属表（地块归属控制台写入 data/map/parcel_owners.csv；存在就以它为准）
+AUTHORITATIVE = REPO / "data" / "map" / "parcel_owners.csv"
+
+
+def from_authoritative(claims, index_of, nations) -> int:
+    """读 data/map/parcel_owners.csv（parcel_id,nation,faction）→ 写运行时表。"""
+    import csv
+
+    by_id = {n["id"]: n for n in nations}
+    table = {}
+    with AUTHORITATIVE.open(encoding="utf-8-sig", newline="") as fh:
+        for r in csv.DictReader(fh):
+            pid = (r.get("parcel_id") or "").strip()
+            nat = (r.get("nation") or "").strip()
+            if pid and nat:
+                table[pid] = (nat, (r.get("faction") or "").strip())
+
+    rows = []
+    counts: Counter[int] = Counter()
+    missing = 0
+    for c in claims:
+        cid = str(c["id"])
+        pid = int(cid.lstrip("pP"))
+        nat, fac = table.get(cid, ("", ""))
+        idx = index_of.get(nat, 0)
+        if nat and idx == 0:
+            missing += 1
+        rows.append((pid, idx, nat or "无主", fac, "BC390", "console", 1.0 if nat else 0.0))
+        if idx:
+            counts[idx] += 1
+
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    with (ASSETS / "parcel_owners.csv").open("w", encoding="utf-8", newline="") as f:
+        f.write("parcel_id,nation_index,nation_id,faction,since,source,share\n")
+        for r in sorted(rows):
+            f.write(",".join(str(v) for v in r) + "\n")
+
+    OUT_REPORT.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# 地块归属（来源：data/map/parcel_owners.csv，地块归属控制台）\n",
+        f"地块数: {len(claims)}  表里: {len(table)}  有主: {sum(1 for r in rows if r[1])}  "
+        f"无主: {sum(1 for r in rows if not r[1])}",
+        "",
+        "| 国号 | 国 | 地块数 |",
+        "|---:|---|---:|",
+    ]
+    for k, cnt in counts.most_common():
+        n = by_id.get(next((i for i, v in index_of.items() if v == k), ""), None)
+        lines.append(f"| {k} | {n['name'] if n else '?'} | {cnt} |")
+    if missing:
+        lines += ["", f"⚠ {missing} 个地块的 nation 在 nations.json 里找不到"]
+    OUT_REPORT.write_text("\n".join(lines), encoding="utf-8")
+    print(f"owners(authoritative) {len(rows)} owned={sum(1 for r in rows if r[1])} "
+          f"table={len(table)} report={OUT_REPORT}")
+    return 0
+
 
 def main() -> int:
     d = json.loads(BORDERS.read_text(encoding="utf-8"))
@@ -51,6 +107,11 @@ def main() -> int:
     meta = json.loads(LEGACY_META.read_text(encoding="utf-8"))
     index_of = dict(meta["nation_index"])
     nations = json.loads(NATIONS.read_text(encoding="utf-8"))["nations"]
+
+    # 有权威表就以它为准（控制台写的就是它）；否则退回旧 289 面回填
+    if AUTHORITATIVE.exists():
+        return from_authoritative(claims, index_of, nations)
+
     by_index = {index_of[n["id"]]: n for n in nations if n["id"] in index_of}
     if len(by_index) != len(nations):
         missing = [n["id"] for n in nations if n["id"] not in index_of]

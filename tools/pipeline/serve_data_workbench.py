@@ -34,6 +34,8 @@ WEB = ROOT / "dist"            # 服务整个 dist/，页面才能相对取到 .
 EDITOR = ROOT / "dist" / "river-editor"
 DATA = ROOT / "data" / "map" / "rivers" / "river_segments.json"
 ACCESS = ROOT / ".cache" / "data_server_access.log"
+PARCEL_OWNERS = ROOT / "data" / "map" / "parcel_owners.csv"
+PARCEL_BACKUP = ROOT / "data" / "map" / "_editor" / "_backup"
 VEC = ROOT / "data" / "map" / "vector"
 CITY_STATE = ROOT / "data" / "map" / "_editor" / "city_state.json"
 CITY_BACKUP = ROOT / "data" / "map" / "_editor" / "_backup"
@@ -208,6 +210,20 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(json.loads(NATIONS.read_text(encoding="utf-8-sig")))
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/parcel_owners/load"):
+            try:
+                import csv
+                own = {}
+                if PARCEL_OWNERS.exists():
+                    for r in csv.DictReader(PARCEL_OWNERS.open(encoding="utf-8-sig")):
+                        pid = (r.get("parcel_id") or "").strip()
+                        if pid and (r.get("nation") or "").strip():
+                            own[pid] = {"n": r["nation"].strip(), "f": (r.get("faction") or "").strip()}
+                return self._json({"owners": own,
+                                   "file": str(PARCEL_OWNERS.relative_to(ROOT)),
+                                   "rows": len(own)})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/borders/load"):
             try:
                 if not BORDERS.exists():
@@ -244,6 +260,36 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        if self.path.startswith("/api/parcel_owners/save"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                own = data.get("owners") or {}
+                if not isinstance(own, dict):
+                    return self._json({"error": "owners 必须是对象"}, 400)
+                buf = ["parcel_id,nation,faction"]
+                owned = 0
+                for pid in sorted(own.keys()):
+                    o = own.get(pid) or {}
+                    nat = (o.get("n") or "").strip()
+                    if not nat:
+                        continue
+                    buf.append("%s,%s,%s" % (pid, nat, (o.get("f") or "").strip()))
+                    owned += 1
+                PARCEL_BACKUP.mkdir(parents=True, exist_ok=True)
+                if PARCEL_OWNERS.exists():
+                    stamp = time.strftime("%Y%m%d-%H%M%S")
+                    dst = PARCEL_BACKUP / f"parcel_owners-{stamp}.csv"
+                    if not dst.exists():
+                        dst.write_text(PARCEL_OWNERS.read_text(encoding="utf-8-sig"), encoding="utf-8")
+                    olds = sorted(PARCEL_BACKUP.glob("parcel_owners-*.csv"))
+                    for f in olds[:-30]:
+                        f.unlink(missing_ok=True)
+                atomic_write(PARCEL_OWNERS, "\r\n".join(buf) + "\r\n")
+                return self._json({"ok": True, "owned": owned,
+                                   "at": time.strftime("%H:%M:%S")})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/ownership/save"):
             try:
                 import csv

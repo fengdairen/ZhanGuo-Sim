@@ -200,7 +200,9 @@ public static class Runner
 
     private static int OpenUrl(string url, Action<string> log)
     {
-        return Browser.Open(url, log) ? 0 : -1;
+        // 打不开浏览器不算"任务失败"：网址已经复制到剪贴板，后续步骤也没有依赖。
+        Browser.Open(url, log);
+        return 0;
     }
 
     private static int OpenPath(string path, Action<string> log)

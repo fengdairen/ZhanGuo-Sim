@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""生成「地块归属控制台」：dist/map-review/parcel_owners.html
+
+交互（用户 2026-11-29 指定）：
+- 左侧选国家；左键单击/长按滑动 = 把地块分配给该国
+- 右键单击（不拖动）= 取消分配（无主）
+- 右键/中键拖动 = 平移镜头；滚轮 = 缩放
+数据：
+- GET  /api/borders/load         -> claims（地块几何）
+- GET  /api/nations/load         -> nations（国号/名字/颜色）
+- GET  /api/parcel_owners/load   -> owners {p0001: {n:'qi'}}
+- POST /api/parcel_owners/save   -> 写 data/map/parcel_owners.csv（带备份）
+
+用法：
+    & "<python>" tools/pipeline/make_parcel_owners_editor.py
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT = ROOT / "dist" / "map-review" / "parcel_owners.html"
+
+HTML = r"""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>战国演义 · 地块归属控制台</title>
+<style>
+  :root{--paper:#f3e8cf;--ink:#2b2118;--muted:#756450;--line:#cdbb9a;--accent:#8b2e2e}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#54483a;color:var(--ink);
+    font:14px/1.5 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;overflow:hidden}
+  #cv{position:absolute;inset:0;cursor:crosshair}
+  #rail{position:absolute;left:12px;top:12px;width:250px;max-height:calc(100% - 24px);
+    display:flex;flex-direction:column;gap:8px;background:rgba(251,246,234,.96);
+    border:1px solid var(--line);border-radius:10px;padding:12px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+  #rail h1{font-size:15px;margin:0 0 2px}
+  .sub{font-size:12px;color:var(--muted);margin-bottom:2px}
+  #nations{overflow:auto;flex:1;display:flex;flex-direction:column;gap:3px;padding-right:2px}
+  .nat{display:flex;align-items:center;gap:8px;padding:5px 7px;border-radius:6px;
+    border:1px solid transparent;background:transparent;cursor:pointer;font-size:13px;text-align:left;width:100%}
+  .nat:hover{background:#f0e2c4}
+  .nat.sel{border-color:var(--accent);background:#f7e9cf}
+  .sw{width:14px;height:14px;border-radius:3px;border:1px solid rgba(0,0,0,.25);flex:none}
+  .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ct{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .row{display:flex;gap:6px}
+  button{font:inherit;font-size:12px;padding:5px 9px;border-radius:6px;border:1px solid var(--line);
+    background:#f5ecd7;cursor:pointer}
+  button:hover{background:#efe0bf}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  #status{position:absolute;left:50%;top:14px;transform:translateX(-50%);padding:6px 14px;
+    background:rgba(40,26,12,.86);color:#f3e8cf;border-radius:7px;font-size:12px;opacity:0;transition:.2s;pointer-events:none}
+  #status.on{opacity:1}
+  #hint{position:absolute;right:12px;bottom:12px;max-width:520px;background:rgba(251,246,234,.94);
+    border:1px solid var(--line);border-radius:8px;padding:8px 11px;font-size:12px;color:var(--muted)}
+  #hover{position:absolute;left:12px;bottom:12px;background:rgba(251,246,234,.94);
+    border:1px solid var(--line);border-radius:8px;padding:7px 11px;font-size:12px;min-width:220px}
+  kbd{background:#e8d9b8;border-radius:3px;padding:0 4px;font-size:11px}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div id="rail">
+  <h1>地块归属</h1>
+  <div class="sub" id="fileLine">载入中…</div>
+  <div id="nations"></div>
+  <div class="row">
+    <button id="btnReload">重新载入</button>
+    <button id="btnSave" class="primary">保存</button>
+  </div>
+  <div class="sub" id="dirty"></div>
+</div>
+
+<div id="status"></div>
+<div id="hover">把鼠标移到地块上</div>
+<div id="hint">
+  左键单击 / 按住滑动 = 分配给所选国家；
+  右键单击 = 取消分配；右键 / 中键拖动 = 平移；滚轮 = 缩放；<kbd>Ctrl</kbd>+<kbd>S</kbd> = 保存
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+let W = 0, H = 0, dpr = 1;
+let claims = [], nations = [], owners = {}, sel = '', hover = null;
+let s = 0.12, ox = 0, oy = 0;
+let dragging = null;      // {mode:'paint'|'pan', x0,y0, moved}
+let dirty = false, saveTimer = null, lastPaint = null;
+let off = document.createElement('canvas'), offCtx = off.getContext('2d');
+
+function toast(msg, ms){
+  const t = $('status'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(toast._t); toast._t = setTimeout(()=>t.classList.remove('on'), ms || 1800);
+}
+function resize(){
+  dpr = window.devicePixelRatio || 1;
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  draw();
+}
+function bbox(ring){
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const p of ring){ if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0];
+                         if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+  return [x0, y0, x1, y1];
+}
+function pointInPoly(p, ring){
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++){
+    const xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+    if (((yi > p[1]) !== (yj > p[1])) && (p[0] < (xj - xi) * (p[1] - yi) / (yj - yi) + xi)) inside = !inside;
+  }
+  return inside;
+}
+function hit(wx, wy){
+  for (let i = claims.length - 1; i >= 0; i--){
+    const c = claims[i], b = c._bb;
+    if (wx < b[0] || wx > b[2] || wy < b[1] || wy > b[3]) continue;
+    if (!pointInPoly([wx, wy], c.ring)) continue;
+    if (c.holes && c.holes.some(h => pointInPoly([wx, wy], h))) continue;
+    return c;
+  }
+  return null;
+}
+function nationOf(id){
+  const o = owners[id];
+  if (!o || !o.n) return null;
+  return nations.find(n => n.id === o.n) || null;
+}
+function colorOf(id){
+  const n = nationOf(id);
+  return n ? n.color : '#c9b79a';
+}
+function screenToWorld(px, py){ return [(px - ox) / s, (py - oy) / s]; }
+
+function tracePath(g, c){
+  g.beginPath();
+  const r = c.ring;
+  g.moveTo(r[0][0] * s + ox, r[0][1] * s + oy);
+  for (let i = 1; i < r.length; i++) g.lineTo(r[i][0] * s + ox, r[i][1] * s + oy);
+  g.closePath();
+  for (const h of (c.holes || [])){
+    if (!h || h.length < 3) continue;
+    g.moveTo(h[0][0] * s + ox, h[0][1] * s + oy);
+    for (let i = 1; i < h.length; i++) g.lineTo(h[i][0] * s + ox, h[i][1] * s + oy);
+    g.closePath();
+  }
+}
+function draw(){
+  if (!off.width || off.width !== cv.width || off.height !== cv.height){
+    off.width = cv.width; off.height = cv.height;
+  }
+  const g = offCtx;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = '#f3e8cf'; g.fillRect(0, 0, off.width, off.height);
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  for (const c of claims){
+    tracePath(g, c);
+    g.fillStyle = colorOf(c.id);
+    g.globalAlpha = owners[c.id] && owners[c.id].n ? 0.72 : 0.35;
+    g.fill('evenodd');
+  }
+  g.globalAlpha = 1;
+  g.lineWidth = 1; g.strokeStyle = 'rgba(60,40,20,.45)';
+  for (const c of claims){ tracePath(g, c); g.stroke(); }
+  if (hover){
+    tracePath(g, hover); g.lineWidth = 2.5; g.strokeStyle = '#8b2e2e'; g.stroke();
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(off, 0, 0);
+}
+function scheduleDraw(){
+  if (scheduleDraw._q) return;
+  scheduleDraw._q = true;
+  requestAnimationFrame(() => { scheduleDraw._q = false; draw(); });
+}
+function fit(){
+  if (!claims.length) return;
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const c of claims){
+    const b = c._bb;
+    if (b[0] < x0) x0 = b[0]; if (b[1] < y0) y0 = b[1];
+    if (b[2] > x1) x1 = b[2]; if (b[3] > y1) y1 = b[3];
+  }
+  const pad = 40;
+  s = Math.min((W - pad * 2) / Math.max(1, x1 - x0), (H - pad * 2) / Math.max(1, y1 - y0));
+  ox = (W - (x1 - x0) * s) / 2 - x0 * s;
+  oy = (H - (y1 - y0) * s) / 2 - y0 * s;
+  draw();
+}
+
+function renderNations(){
+  const box = $('nations'); box.innerHTML = '';
+  const count = {};
+  for (const c of claims){ const o = owners[c.id]; if (o && o.n) count[o.n] = (count[o.n] || 0) + 1; }
+  const items = [{ id: '', name: '（无主 / 橡皮）', color: '#c9b79a' }].concat(nations);
+  for (const n of items){
+    const b = document.createElement('button');
+    b.className = 'nat' + (n.id === sel ? ' sel' : '');
+    b.innerHTML = '<span class="sw" style="background:' + (n.color || '#999') + '"></span>'
+      + '<span class="nm">' + (n.name || n.id) + '</span>'
+      + '<span class="ct">' + (count[n.id] || 0) + '</span>';
+    b.onclick = () => { sel = n.id; renderNations(); };
+    box.appendChild(b);
+  }
+}
+
+function setOwner(c, nationId, silent){
+  if (!c) return false;
+  const cur = owners[c.id] && owners[c.id].n || '';
+  if (cur === nationId) return false;
+  if (nationId) owners[c.id] = { n: nationId, f: '' };
+  else delete owners[c.id];
+  dirty = true;
+  markDirty();
+  return true;
+}
+function markDirty(){
+  $('dirty').textContent = dirty ? '有未保存修改…' : '已保存';
+  if (!dirty) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 1200);
+}
+async function save(){
+  clearTimeout(saveTimer);
+  try{
+    const res = await fetch('/api/parcel_owners/save', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ owners }) });
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || ('HTTP ' + res.status));
+    dirty = false; markDirty(); renderNations();
+    toast('已保存 ' + j.owned + ' 块 · ' + j.at);
+  }catch(e){ toast('保存失败：' + e.message, 4000); }
+}
+async function load(){
+  try{
+    const [b, n, o] = await Promise.all([
+      fetch('/api/borders/load').then(r => r.json()),
+      fetch('/api/nations/load').then(r => r.json()),
+      fetch('/api/parcel_owners/load').then(r => r.json()),
+    ]);
+    claims = (b.claims || []).filter(c => c.ring && c.ring.length > 3)
+      .sort((a, b2) => (b2.area || 0) - (a.area || 0));
+    for (const c of claims) c._bb = bbox(c.ring);
+    nations = (n.nations || []).map(x => ({ id: x.id, name: x.name, color: x.color }));
+    owners = o.owners || {};
+    $('fileLine').textContent = '地块 ' + claims.length + ' · 已归属 ' + Object.keys(owners).length
+      + ' · ' + (o.file || '');
+    sel = sel || (nations[0] && nations[0].id) || '';
+    renderNations(); markDirty(); fit();
+  }catch(e){ toast('载入失败：' + e.message, 5000); }
+}
+
+// ---- 交互 ----
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('mousedown', e => {
+  const [wx, wy] = screenToWorld(e.clientX, e.clientY);
+  const c = hit(wx, wy);
+  if (e.button === 0){
+    if (setOwner(c, sel)) { hover = c; scheduleDraw(); }
+    dragging = { mode: 'paint', x0: e.clientX, y0: e.clientY };
+  } else if (e.button === 1 || e.button === 2){
+    dragging = { mode: 'pan', x0: e.clientX, y0: e.clientY, ox, oy, moved: false };
+  }
+});
+cv.addEventListener('mousemove', e => {
+  const [wx, wy] = screenToWorld(e.clientX, e.clientY);
+  if (dragging && dragging.mode === 'pan'){
+    const dx = e.clientX - dragging.x0, dy = e.clientY - dragging.y0;
+    if (Math.abs(dx) + Math.abs(dy) > 3) dragging.moved = true;
+    ox = dragging.ox + dx; oy = dragging.oy + dy; scheduleDraw();
+    return;
+  }
+  if (dragging && dragging.mode === 'paint'){
+    const c = hit(wx, wy);
+    if (c && c !== lastPaint){ if (setOwner(c, sel)) { hover = c; scheduleDraw(); } }
+    lastPaint = c;
+    return;
+  }
+  const c = hit(wx, wy);
+  if (c !== hover){ hover = c; scheduleDraw(); }
+  updateHover(c);
+});
+cv.addEventListener('mouseleave', () => { hover = null; scheduleDraw(); });
+window.addEventListener('mouseup', e => {
+  if (!dragging) return;
+  const d = dragging; dragging = null; lastPaint = null;
+  if (d.mode === 'pan' && e.button === 2 && !d.moved){
+    const [wx, wy] = screenToWorld(e.clientX, e.clientY);
+    const c = hit(wx, wy);
+    if (setOwner(c, '')) { scheduleDraw(); updateHover(c); }
+  }
+});
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const [wx, wy] = screenToWorld(e.clientX, e.clientY);
+  const k = Math.exp(-e.deltaY * 0.0015);
+  const ns = Math.min(4, Math.max(0.02, s * k));
+  ox = e.clientX - wx * ns; oy = e.clientY - wy * ns; s = ns;
+  scheduleDraw();
+}, { passive: false });
+window.addEventListener('resize', resize);
+window.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's'){ e.preventDefault(); save(); }
+});
+$('btnSave').onclick = save;
+$('btnReload').onclick = () => { if (dirty && !confirm('有未保存修改，仍要重新载入？')) return; dirty = false; load(); };
+
+function updateHover(c){
+  const box = $('hover');
+  if (!c){ box.textContent = '把鼠标移到地块上'; return; }
+  const n = nationOf(c.id);
+  box.innerHTML = '<b>' + (c.id || '') + '</b>　' + (c.name || '（未命名）')
+    + '<br>归属：' + (n ? n.name : '无主')
+    + '<br>面积：' + Math.round(c.area || 0).toLocaleString() + ' px²';
+}
+
+resize();
+load();
+</script>
+</body>
+</html>
+"""
+
+
+def main() -> int:
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(HTML, encoding="utf-8")
+    print(f"wrote {OUT.relative_to(ROOT)} ({OUT.stat().st_size} bytes)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -150,6 +150,28 @@ TPL = r"""<!DOCTYPE html>
     background:rgba(40,26,12,.86);color:#f3e8cf;border-radius:7px;font-size:13px;
     opacity:0;transition:.2s;pointer-events:none;z-index:30}
   #toast.on{opacity:1}
+  /* 生成地块后的命名弹窗 */
+  #nameModal{position:fixed;inset:0;background:rgba(24,16,8,.45);display:none;
+    align-items:center;justify-content:center;z-index:80}
+  #nameModal.on{display:flex}
+  #nameModal .nc{background:#fbf6ea;border:1px solid #cdbb9a;border-radius:10px;padding:16px 18px;
+    width:min(560px,92vw);box-shadow:0 18px 48px rgba(0,0,0,.35)}
+  #nameModal h3{margin:0 0 4px;font-size:16px}
+  #nameModal .meta{font-size:12px;color:#756450;margin-bottom:10px}
+  #nameList{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;
+    max-height:260px;overflow:auto;margin-bottom:10px}
+  #nameList button{font:inherit;font-size:13px;padding:6px 8px;border:1px solid #cdbb9a;
+    border-radius:6px;background:#f5ecd7;cursor:pointer;text-align:left;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+  #nameList button:hover{background:#efe0bf}
+  #nameList button.on{border-color:#8b2e2e;background:#f7e9cf}
+  #nameModal .other{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+  #nameModal .other input{flex:1;font:inherit;padding:6px 8px;border:1px solid #cdbb9a;
+    border-radius:6px;background:#fffdf7;color:#2b2118}
+  #nameModal .foot{display:flex;justify-content:flex-end;gap:8px}
+  #nameModal .foot button{font:inherit;padding:6px 14px;border-radius:6px;
+    border:1px solid #cdbb9a;background:#f5ecd7;cursor:pointer}
+  #nameModal .foot button.primary{background:#8b2e2e;border-color:#8b2e2e;color:#fff}
 </style>
 </head>
 <body>
@@ -228,6 +250,22 @@ TPL = r"""<!DOCTYPE html>
   缩放 <b id="sZoom">—</b> · <span id="sSave">—</span>
 </div>
 <div id="toast"></div>
+
+<div id="nameModal">
+  <div class="nc">
+    <h3>给地块命名</h3>
+    <div class="meta" id="nameMeta"></div>
+    <div id="nameList"></div>
+    <div class="other">
+      <span style="font-size:12px;color:#756450">其他</span>
+      <input id="nameInput" maxlength="16" placeholder="自定义地块名（也可直接改上面的选择）">
+    </div>
+    <div class="foot">
+      <button id="nameSkip">先不命名</button>
+      <button id="nameOk" class="primary">确定</button>
+    </div>
+  </div>
+</div>
 
 <script src="geom.js"></script>
 <script>
@@ -1948,6 +1986,7 @@ function doBuildRealm(){
         (holes.length ? ('；挖出 ' + holes.length + ' 个洞') : '') +
         (absorbed.length ? ('；吸收 ' + absorbed.join('、')) : ''));
   scheduleSave(); renderSel(); renderList(); draw();
+  openNameDialog(realm);
 }
 
 // 从一个已闭合的面直接生成地块（点面即生成）；生成后上色并给唯一编号
@@ -1974,6 +2013,7 @@ function createParcelFromFace(f){
   scheduleSave(); renderSel(); renderList(); draw();
   toast('地块 ' + id + ' 已生成：' + Math.round(area).toLocaleString() + ' px²' +
         (realm.holes.length ? ('；' + realm.holes.length + ' 个洞') : ''));
+  openNameDialog(realm);
 }
 
 async function saveOwnership(){
@@ -2388,6 +2428,60 @@ $('bAddNation').onclick = () => {
 function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('on');
   clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('on'), 2200); }
 function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;'); }
+
+// ---- 生成地块后的命名弹窗：城内城邑 n 选一 + "其他"自由输入 ----
+function citiesInParcel(r){
+  const out = [];
+  if (typeof cities === 'undefined' || !cities) return out;
+  for (const c of cities){
+    if (!c || typeof c.x !== 'number') continue;
+    if (inPatch(c.x, c.y, r)) out.push(c);
+  }
+  out.sort((a, b) => (b.pop || 0) - (a.pop || 0));
+  return out;
+}
+function openNameDialog(r){
+  const modal = $('nameModal'), list = $('nameList'), input = $('nameInput');
+  const cs = citiesInParcel(r);
+  $('nameMeta').textContent = '地块 ' + r.id + ' · ' + Math.round(r.area || 0).toLocaleString() + ' px²'
+    + (cs.length ? (' · 城内 ' + cs.length + ' 座城邑') : ' · 这块地里没有城邑');
+  list.innerHTML = '';
+  input.value = r.name || '';
+  if (!cs.length){
+    list.innerHTML = '<div style="grid-column:1/-1;font-size:12px;color:#756450">没有可选的城邑，直接输入名字即可。</div>';
+  }
+  for (const c of cs){
+    const b = document.createElement('button');
+    b.textContent = c.name + (c.kind ? ' · ' + c.kind : '');
+    b.title = (c.name || '') + '　人口 ' + (c.pop || 0) + ' 万';
+    b.onclick = () => {
+      input.value = c.name;
+      list.querySelectorAll('button').forEach(x => x.classList.remove('on'));
+      b.classList.add('on');
+    };
+    list.appendChild(b);
+  }
+  modal.classList.add('on');
+  setTimeout(() => input.focus(), 30);
+
+  const onKey = (e) => {
+    if (e.key === 'Escape'){ e.stopPropagation(); e.preventDefault(); close(null); }
+    else if (e.key === 'Enter'){ e.stopPropagation(); e.preventDefault(); close(input.value.trim() || null); }
+  };
+  function close(name){
+    modal.classList.remove('on');
+    document.removeEventListener('keydown', onKey, true);
+    if (name){
+      r.name = name;
+      scheduleSave(); renderList(); renderSel(); toast('已命名：' + name);
+    } else {
+      renderList(); renderSel();
+    }
+  }
+  document.addEventListener('keydown', onKey, true);
+  $('nameOk').onclick = () => close(input.value.trim() || null);
+  $('nameSkip').onclick = () => close(null);
+}
 function updateStatus(){
   $('sEdge').textContent = edges.length;
   $('sRealm').textContent = realms.length;

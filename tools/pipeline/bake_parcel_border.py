@@ -38,8 +38,8 @@ LAKES = REPO / "data/map/vector/lakes_drawn.json"
 WIDTH = 16384
 SS = 3
 W_INTERNAL_WORLD = 1.2
-W_NATIONAL_WORLD = 2.4
-W_HALO_WORLD = 6.0
+W_NATIONAL_WORLD = 6.0      # ×2.5
+W_HALO_WORLD = 15.0         # ×2.5
 A_INTERNAL = 170
 A_NATIONAL = 255
 A_HALO = 95
@@ -226,7 +226,7 @@ def main() -> int:
                             seq = [(x * cscale, y * cscale) for x, y in
                                    [(ring[k][0], ring[k][1]) for k in range(i, min(j + 2, n))]]
                             color_dr.line(seq, fill=rgb,
-                                          width=max(1, int(round(6.0 * px_c))), joint="curve")
+                                          width=max(1, int(round(15.0 * px_c))), joint="curve")
                     else:
                         stamp(mask_in, pts, w_int, A_INTERNAL)
                     drawn += 1

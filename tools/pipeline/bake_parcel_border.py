@@ -102,7 +102,9 @@ def main() -> int:
     claims = [c for c in json.loads(BORDERS.read_text(encoding="utf-8"))["claims"] if c.get("ring")]
     print(f"claims {len(claims)} lakes {len(lakes)}")
 
-    mask = np.zeros((h, w), dtype=np.uint8)
+    mask_in = np.zeros((h, w), dtype=np.uint8)
+    mask_nat = np.zeros((h, w), dtype=np.uint8)
+    mask_nat_wide = np.zeros((h, w), dtype=np.uint8)
     px = WIDTH / canvas[0]        # 1 世界像素 = 多少掩码 texel
     w_int = W_INTERNAL_WORLD * px
     w_nat = W_NATIONAL_WORLD * px
@@ -118,7 +120,7 @@ def main() -> int:
             return 0
         return int(lut[pid])
 
-    def draw_seg(x0, y0, x1, y1, width, alpha):
+    def draw_seg(x0, y0, x1, y1, width, alpha, national, wide=False):
         pad = width + 2
         bx0 = max(0, int(min(x0, x1) - pad)); bx1 = min(w, int(max(x0, x1) + pad) + 2)
         by0 = max(0, int(min(y0, y1) - pad)); by1 = min(h, int(max(y0, y1) + pad) + 2)
@@ -131,7 +133,8 @@ def main() -> int:
                 fill=alpha, width=max(1, int(round(width * SS))))
         small = np.asarray(tile, dtype=np.uint16).reshape(by1 - by0, SS, bx1 - bx0, SS)
         small = (small.sum(axis=(1, 3)) // (SS * SS)).astype(np.uint8)
-        sub = mask[by0:by1, bx0:bx1]
+        target = mask_nat_wide if wide else (mask_nat if national else mask_in)
+        sub = target[by0:by1, bx0:bx1]
         np.maximum(sub, small, out=sub)
 
     segs = 0
@@ -157,17 +160,24 @@ def main() -> int:
                 if nL <= 0 or nR <= 0:
                     continue             # 水/海岸/无主：不画
                 if nL == nR:
-                    draw_seg(ax * scale, ay * scale, bx * scale, by * scale, w_int, A_INTERNAL)
+                    draw_seg(ax * scale, ay * scale, bx * scale, by * scale, w_int, A_INTERNAL, False)
                 else:
-                    draw_seg(ax * scale, ay * scale, bx * scale, by * scale, w_nat, A_NATIONAL)
+                    draw_seg(ax * scale, ay * scale, bx * scale, by * scale, w_nat, A_NATIONAL, True)
+                    # 远看用的加宽国界（0.1x 下 8 世界像素 ≈ 0.8 屏幕像素）
+                    draw_seg(ax * scale, ay * scale, bx * scale, by * scale, 8.0 * px, 255, True, wide=True)
                 segs += 1
 
     print(f"segments drawn {segs}  {time.time()-t0:.1f}s")
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    rgba[:, :, 0] = mask_in
+    rgba[:, :, 1] = mask_nat
+    rgba[:, :, 2] = mask_nat_wide
+    rgba[:, :, 3] = 255
     buf = io.BytesIO()
-    Image.fromarray(mask, "L").save(buf, format="PNG", optimize=True)
+    Image.fromarray(rgba, "RGBA").save(buf, format="PNG", optimize=True)
     raw = buf.getvalue()
     (ASSETS / f"parcel_border_mask_{WIDTH}.png.bin").write_bytes(raw)
-    print(f"parcel_border_mask png={len(raw)/1e6:.2f} MB  alpha>0 px={int((mask>0).sum())}  "
+    print(f"parcel_border_mask png={len(raw)/1e6:.2f} MB  in={int((mask_in>0).sum())} nat={int((mask_nat>0).sum())}  "
           f"{time.time()-t0:.1f}s")
     return 0
 

@@ -132,16 +132,18 @@ public partial class MapView : Control
         shader_type canvas_item;
         render_mode unshaded;
 
-        // 边界完全来自烘焙掩码（矢量几何 + 3x 超采样 + 湖内剪断），
-        // 运行时只做一次纹理采样，不再有距离场/邻国判断。
+        // 三通道：R 地块线、G 国界(细)、B 国界(远看加宽)。HOI4 规则：省界随缩放淡出，国界一直在。
         uniform sampler2D border_mask : filter_linear, repeat_disable;
-        uniform float border_vis = 1.0;
+        uniform float internal_vis = 1.0;
+        uniform float national_vis = 1.0;
+        uniform float national_wide = 0.0;
         uniform vec3 border_color = vec3(0.20, 0.15, 0.10);
 
         void fragment() {
-            float m = texture(border_mask, UV).r;
-            if (m <= 0.004) discard;
-            COLOR = vec4(border_color, m * border_vis);
+            vec3 m = texture(border_mask, UV).rgb;
+            float a = m.r * internal_vis + m.g * national_vis + m.b * national_wide;
+            if (a <= 0.004) discard;
+            COLOR = vec4(border_color, a);
         }
         """;
 
@@ -539,7 +541,9 @@ public partial class MapView : Control
         _fillMat.SetShaderParameter("shade_strength", 0.15f * lod);
         var innerVis = Mathf.SmoothStep(0.32f, 0.78f, _zoom);   // 远看：地块线彻底不画
         // 推近到 0.95x 以上改由矢量层画（shader 线跟着位图阶梯走，放大会露齿）
-        _borderMat.SetShaderParameter("border_vis", _showInternal ? innerVis : 0f);
+        _borderMat.SetShaderParameter("internal_vis", _showInternal ? innerVis : 0f);
+        _borderMat.SetShaderParameter("national_vis", 1.0f);
+        _borderMat.SetShaderParameter("national_wide", 1f - Mathf.SmoothStep(0.12f, 0.45f, _zoom));
         _borderMat.SetShaderParameter("internal_width_px", Mathf.Lerp(0.8f, 1.6f, lod));
         _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride : Mathf.Lerp(2.2f, 2.8f, lod));
 

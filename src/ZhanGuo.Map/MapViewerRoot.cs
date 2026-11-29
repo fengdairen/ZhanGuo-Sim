@@ -32,7 +32,7 @@ public partial class MapViewerRoot : Control
 
             // 2× 超采样：SubViewport 用 2 倍像素尺寸 + 画布变换 ×2，
             // 界面布局仍是原生尺寸（字号不变），渲染时整体放大 2 倍，最后缩小显示 → 全画面抗锯齿。
-            if (Array.Exists(args, a => a == "--no-ssaa"))
+            if (!Array.Exists(args, a => a == "--ssaa"))
             {
                 AddChild(view);
             }

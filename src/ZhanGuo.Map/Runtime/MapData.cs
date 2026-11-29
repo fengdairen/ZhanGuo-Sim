@@ -237,7 +237,6 @@ public sealed class MapData
         if (!Godot.FileAccess.FileExists(path)) return null;
         var image = DecodePng(path);
         if (image == null) return null;
-        if (image.GetFormat() != Image.Format.R8) image.Convert(Image.Format.R8);
         var texture = ImageTexture.CreateFromImage(image);
         image.Dispose();
         return texture;

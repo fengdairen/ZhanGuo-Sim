@@ -170,11 +170,11 @@ public partial class MapView : Control
                     if (n0 != 0 && n1 != 0) {
                         bool sel = (n0 == selected_nation) || (n1 == selected_nation);
                         float halfw = ((n0 == n1 ? internal_width_px : width_px) * 0.5 + (sel ? 0.7 : 0.0)) / zoom;
-                        float aa = max(0.75 / zoom, 1.2 * texel_world);
+                        float aa = max(0.45 / zoom, 0.85 * texel_world);
                         float a = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
                         if (a > 0.002) {
                             if (n0 == n1) {
-                                vec3 c = mix(nation_color(n0), vec3(0.20, 0.15, 0.10), 0.45);
+                                vec3 c = mix(nation_color(n0), vec3(0.12, 0.09, 0.06), 0.60);
                                 outc = vec4(c, internal_alpha * a);
                             } else {
                                 vec3 c = sel ? nation_color(selected_nation)
@@ -198,6 +198,7 @@ public partial class MapView : Control
     private readonly Sprite2D _fill;
     private readonly ShaderMaterial _fillMat;
     private Sprite2D? _mountains;
+    private Sprite2D? _silk;
     private bool _showMountains = true;
     private readonly MapVectorLayer _vectors;
     private readonly Sprite2D _borders;
@@ -298,6 +299,28 @@ public partial class MapView : Control
         // 设成 -10 会连 bg 都盖不住，纸面直接消失（2026-11-29 踩过）。
         _frame = new MapFrameLayer { Canvas = _data.Meta.Canvas, Zoom = 1 };
         _world.AddChild(_frame);
+
+        // 绢纹：乘法混合的可平铺纹理，只压暗 3~6%，让纸底不那么"塑料"。
+        // 用 Image.Load 直接读盘：这个 png 是烘焙产物，不走 Godot 的导入管线。
+        Texture2D? silkTex = null;
+        var silkImage = new Image();
+        if (silkImage.Load("res://assets/map/silk_512.png") == Error.Ok)
+            silkTex = ImageTexture.CreateFromImage(silkImage);
+        if (silkTex != null)
+        {
+            const float silkScale = 0.375f;       // 8 texel 织纹 ≈ 3 世界像素
+            _silk = new Sprite2D
+            {
+                Texture = silkTex,
+                Centered = false,
+                TextureRepeat = CanvasItem.TextureRepeatEnum.Enabled,
+                RegionEnabled = true,
+                RegionRect = new Rect2(0, 0, _data.Meta.Canvas.X / silkScale, _data.Meta.Canvas.Y / silkScale),
+                Scale = new Vector2(silkScale, silkScale),
+                Material = new CanvasItemMaterial { BlendMode = CanvasItemMaterial.BlendModeEnum.Mul },
+            };
+            _world.AddChild(_silk);
+        }
 
         _sea = new MapSeaLayer { Data = _data };
         _world.AddChild(_sea);
@@ -546,9 +569,9 @@ public partial class MapView : Control
         // 缩放分级：t=0 远（纯国色块），t=1 近（地形 + 地块界线）
         var lod = Mathf.SmoothStep(0.22f, 0.85f, _zoom);
         _fillMat.SetShaderParameter("flat_fill", 1f - lod);
-        _fillMat.SetShaderParameter("fill_alpha", Mathf.Lerp(0.80f, 0.55f, lod));
-        _fillMat.SetShaderParameter("shade_strength", 0.55f * lod);
-        _borderMat.SetShaderParameter("internal_alpha", _showInternal ? Mathf.Lerp(0.05f, 0.42f, lod) : 0f);
+        _fillMat.SetShaderParameter("fill_alpha", Mathf.Lerp(0.80f, 0.42f, lod));
+        _fillMat.SetShaderParameter("shade_strength", 0.15f * lod);
+        _borderMat.SetShaderParameter("internal_alpha", _showInternal ? Mathf.Lerp(0.05f, 0.58f, lod) : 0f);
         _borderMat.SetShaderParameter("internal_width_px", Mathf.Lerp(0.8f, 1.6f, lod));
         _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride : Mathf.Lerp(2.4f, 3.0f, lod));
 

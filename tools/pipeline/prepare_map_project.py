@@ -57,6 +57,11 @@ def main() -> int:
         else:
             print("国名字体：系统没有隶书（simli/STLITI），国名会退回宋体")
 
+    # 绢纹贴图（烘焙产物，不进仓库）
+    silk = MAP / "assets/map/silk_512.png"
+    if not silk.exists():
+        subprocess.run([sys.executable, str(ROOT / "tools/pipeline/bake_silk_texture.py")], check=False)
+
     # 烘焙产物必须已存在，否则运行期会在 MapData.Load 里报缺文件
     need = ["parcel_id_8192.png.bin", "parcel_dist_8192.png.bin", "parcel_owners.csv", "nations.txt",
             "nation_centroids.csv"]

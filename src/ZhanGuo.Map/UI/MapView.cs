@@ -587,6 +587,14 @@ public partial class MapView : Control
         _borderMat.SetShaderParameter("internal_width_px", Mathf.Lerp(0.8f, 1.6f, lod));
         _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride : Mathf.Lerp(2.2f, 2.8f, lod));
 
+        if (_hatch != null)
+        {
+            // 远看不要斜线：0.45x 以下完全隐藏，0.45→0.8 淡入
+            var hatchVis = Mathf.SmoothStep(0.45f, 0.8f, _zoom);
+            _hatch.Visible = _showHatch && hatchVis > 0.02f;
+            _hatch.Modulate = new Color(1, 1, 1, hatchVis);
+        }
+
         if (_mountains != null)
         {
             var alpha = Mathf.Lerp(0.04f, 0.26f, lod) * (_zoom <= 1.0f ? 1f : Mathf.Max(0f, (1.4f - _zoom) / 0.4f));

@@ -25,8 +25,8 @@ BORDERS = REPO / "data/map/borders.json"
 LAKES = REPO / "data/map/vector/lakes_drawn.json"
 
 WIDTH = 8192          # 斜线不需要 16K
-STRIPE_WORLD = 7.0    # 线宽（世界像素）——"粗"
-GAP_WORLD = 24.0      # 周期（世界像素）——"大间隙"
+STRIPE_WORLD = 10.0   # 线宽（世界像素）——"粗"
+GAP_WORLD = 30.0      # 周期（世界像素）——"大间隙"
 
 
 def load_lakes():

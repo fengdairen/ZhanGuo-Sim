@@ -307,7 +307,17 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 if not FACTIONS.exists():
                     return self._json({"version": 1, "factions": []})
-                return self._json(json.loads(FACTIONS.read_text(encoding="utf-8-sig")))
+                doc = json.loads(FACTIONS.read_text(encoding="utf-8-sig"))
+                import palette as _palette
+                nations = json.loads((ROOT / "data/map/nations.json").read_text(encoding="utf-8-sig"))["nations"]
+                ncolor = {n["id"]: n.get("color", "#888888") for n in nations}
+                seen = {}
+                for f in doc.get("factions", []):
+                    nat = f.get("nation", "")
+                    i = seen.get(nat, 0)
+                    seen[nat] = i + 1
+                    f["color"] = _palette.faction_color(ncolor.get(nat, "#888888"), i)
+                return self._json(doc)
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/pipeline/status"):

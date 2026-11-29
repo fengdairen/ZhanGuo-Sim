@@ -143,6 +143,8 @@ function nationOf(id){
   return nations.find(n => n.id === o.n) || null;
 }
 function colorOf(id){
+  const f = factionOfParcel(id);              // 势力优先：分配了势力就按势力色画
+  if (f) return factionColor(f, 0);
   const n = nationOf(id);
   return n ? n.color : '#c9b79a';
 }
@@ -231,8 +233,15 @@ function shade(hex, k){
   return '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
 }
 function factionColor(f, i){
+  // 颜色由服务端按统一规则算好（和游戏里一致），没给就退回深浅变体
+  if (f && f.color) return f.color;
   const nat = nations.find(n => n.id === f.nation);
-  return shade(nat ? nat.color : '#888888', -0.25 + (i % 6) * 0.12);
+  return shade(nat ? nat.color : '#888888', i % 2 === 0 ? 0.2 : -0.18);
+}
+function factionOfParcel(id){
+  const o = owners[id];
+  if (!o || !o.f) return null;
+  return factions.find(f => f.id === o.f) || null;
 }
 function renderNations(){
   const box = $('nations'); box.innerHTML = '';
@@ -324,6 +333,10 @@ async function save(){
       await fetch('/api/factions/save', { method: 'POST',
         headers: { 'Content-Type': 'application/json' }, body: fj });
       factionsSaved = fj;
+      // 保存后取回服务端算好的颜色（新建势力的颜色要等这一下）
+      const fa = await fetch('/api/factions/load').then(r => r.json());
+      factions = (fa && fa.factions) || factions;
+      factionsSaved = JSON.stringify({ version: 1, factions });
     }
     dirty = false; markDirty(); renderNations();
     toast('已保存 ' + j.owned + ' 块 · ' + j.at);

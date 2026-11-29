@@ -1,4 +1,11 @@
 {
  "version": 1,
- "factions": []
+ "factions": [
+  {
+   "id": "f001hq7",
+   "name": "田氏",
+   "nation": "qi",
+   "tribute": 0.3
+  }
+ ]
 }

@@ -27,6 +27,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from palette import faction_color  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[2]
 ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
 BORDERS = REPO / "data/map/borders.json"
@@ -112,7 +115,7 @@ def write_factions(claims, table, nations, index_of) -> None:
             "nation": nat,
             "nation_index": index_of.get(nat, 0),
             "tribute": info.get("tribute", 0.3),
-            "color": _shade(ncolor, -0.25 + (k % 6) * 0.12),
+            "color": faction_color(ncolor, k),
         })
 
     ASSETS.mkdir(parents=True, exist_ok=True)

@@ -106,6 +106,41 @@ def main() -> int:
     print(f"vertical pass {time.time()-t2:.1f}s  (dy=±{args.dy})")
     del g
 
+    # ---- 2.5) 矢量细化：d<3 texel 的薄带改成"到真实多边形的距离" ----
+    # 光栅 EDT 得到的是到像元阶梯边的距离，放大后等值线沿阶梯走（用户实测 2x 有像素感）。
+    t25 = time.time()
+    meta = json.loads((ASSETS / "parcel_meta.txt").read_text(encoding="utf-8"))
+    cw = float(meta.get("canvas", [9101, 8509])[0])
+    scale = W / cw
+    claims = json.loads((REPO / "data/map/borders.json").read_text(encoding="utf-8"))["claims"]
+    segs = []
+    for c in claims:
+        for ring in [c.get("ring")] + (c.get("holes") or []):
+            if not ring or len(ring) < 3:
+                continue
+            n = len(ring)
+            for i in range(n):
+                x0, y0 = ring[i]
+                x1, y1 = ring[(i + 1) % n]
+                segs.append((x0 * scale, y0 * scale, x1 * scale, y1 * scale))
+    R = 3
+    for (x0, y0, x1, y1) in segs:
+        xs0 = max(0, int(np.floor(min(x0, x1))) - R)
+        xs1 = min(W, int(np.ceil(max(x0, x1))) + R + 1)
+        ys0 = max(0, int(np.floor(min(y0, y1))) - R)
+        ys1 = min(H, int(np.ceil(max(y0, y1))) + R + 1)
+        if xs0 >= xs1 or ys0 >= ys1:
+            continue
+        xs = np.arange(xs0, xs1, dtype=np.float32) + 0.5
+        ys = np.arange(ys0, ys1, dtype=np.float32) + 0.5
+        gx, gy = np.meshgrid(xs, ys)
+        vx, vy = x1 - x0, y1 - y0
+        l2 = max(vx * vx + vy * vy, 1e-9)
+        u = np.clip(((gx - x0) * vx + (gy - y0) * vy) / l2, 0.0, 1.0)
+        dd = np.hypot(gx - (x0 + u * vx), gy - (y0 + u * vy))
+        np.minimum(h[ys0:ys1, xs0:xs1], dd * dd, out=h[ys0:ys1, xs0:xs1])
+    print(f"vector refine {len(segs)} segs  {time.time()-t25:.1f}s")
+
     # ---- 3) sqrt 编码 / 解码一致性 ----
     t3 = time.time()
     d = np.sqrt(h, out=h)

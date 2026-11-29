@@ -291,6 +291,37 @@ def draw_labels(img: Image.Image, claims, view, canvas) -> None:
             pass
 
 
+def bake_coverage(claims, size, canvas, ss: int = 4) -> np.ndarray:
+    """每 texel 落在本块内的比例（0..255）：4x 超采样 + 盒式降采样，边界与矢量多边形对齐。"""
+    w, h = size
+    scale = w / canvas[0]
+    cov = np.zeros((h, w), dtype=np.uint8)
+    for c in claims:
+        ring = c.get("ring") or []
+        if len(ring) < 3:
+            continue
+        xs = [p[0] * scale for p in ring]
+        ys = [p[1] * scale for p in ring]
+        x0 = max(0, int(np.floor(min(xs))) - 1)
+        x1 = min(w, int(np.ceil(max(xs))) + 2)
+        y0 = max(0, int(np.floor(min(ys))) - 1)
+        y1 = min(h, int(np.ceil(max(ys))) + 2)
+        if x0 >= x1 or y0 >= y1:
+            continue
+        bw, bh = (x1 - x0) * ss, (y1 - y0) * ss
+        mask = Image.new("L", (bw, bh), 0)
+        dr = ImageDraw.Draw(mask)
+        dr.polygon([((x - x0) * ss, (y - y0) * ss) for x, y in zip(xs, ys)], fill=255)
+        for hole in c.get("holes") or []:
+            if len(hole) < 3:
+                continue
+            dr.polygon([(((p[0] * scale) - x0) * ss, ((p[1] * scale) - y0) * ss) for p in hole], fill=0)
+        a = (np.asarray(mask) > 0).astype(np.int32).reshape(bh // ss, ss, bw // ss, ss)
+        sub = (a.sum(axis=(1, 3)) * 255 // (ss * ss)).astype(np.uint8)
+        np.maximum(cov[y0:y1, x0:x1], sub[: y1 - y0, : x1 - x0], out=cov[y0:y1, x0:x1])
+    return cov
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--id-width", type=int, default=8192)
@@ -331,6 +362,12 @@ def main() -> int:
     ring_path.write_text(json.dumps({"canvas": list(canvas), "parcels": rings},
                                     ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"parcel_rings {len(rings)}  {ring_path.stat().st_size/1e6:.2f} MB")
+
+    # 1-a2) 覆盖率（填充边缘与矢量边界对齐）
+    cov = bake_coverage(claims, id_size, canvas)
+    cov_raw = _png_bytes(Image.fromarray(cov, "L"))
+    (OUT_ASSETS / "parcel_cov_8192.png.bin").write_bytes(cov_raw)
+    print(f"parcel_cov {id_size[0]}x{id_size[1]}  png={len(cov_raw)/1e6:.2f} MB")
 
     # 1b) 记下源文件哈希：启动台靠它判断"地块改过、图没重烘"（mtime 会被无关操作碰到）
     (OUT_ASSETS / "parcel_source.txt").write_text(

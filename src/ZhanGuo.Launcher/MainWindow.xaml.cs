@@ -295,6 +295,12 @@ public partial class MainWindow : Window
 
     private async void OnBoardAction(string key)
     {
+        try { await OnBoardActionCore(key); }
+        catch (Exception ex) { Log("✗ " + ex.Message); }
+    }
+
+    private async Task OnBoardActionCore(string key)
+    {
         switch (key)
         {
             case "border_editor":
@@ -308,7 +314,7 @@ public partial class MainWindow : Window
                 RefreshBoard();
                 break;
             case "dist":
-                await RunAsync(FindAction("只重建距离场（含 G1' 门禁）"), null);
+                await RunAsync(FindAction("只重建距离场（含 G1'）"), null);
                 RefreshBoard();
                 break;
             case "owners":
@@ -323,15 +329,22 @@ public partial class MainWindow : Window
 
     private async Task RunAllSteps()
     {
-        // 顺序不能错：边界掩码要读 derive 写出的 assets 归属表/国色，
-        // 所以必须是 ID → 距离场 → 归属 → 边界（之前边界排在归属前面，跑完还是旧颜色/旧分级）
-        foreach (var name in new[] { "只重建 ID 图 + 一地一色", "只重建距离场（含 G1' 门禁）",
-                                     "同步归属到运行时（控制台 → 游戏）", "重建边界掩码" })
+        try
         {
-            await RunAsync(FindAction(name), null);
-            RefreshBoard();
+            // 顺序不能错：边界掩码要读 derive 写出的 assets 归属表/国色，
+            // 所以必须是 ID → 距离场 → 归属 → 边界
+            foreach (var name in new[] { "只重建 ID 图 + 一地一色", "只重建距离场（含 G1'）",
+                                         "同步归属到运行时（控制台 → 游戏）", "重建边界掩码" })
+            {
+                await RunAsync(FindAction(name), null);
+                RefreshBoard();
+            }
+            Log("资产已全部更新：Godot 需要重启才会读到新贴图");
         }
-        Log("资产已全部更新：Godot 需要重启才会读到新贴图");
+        catch (Exception ex)
+        {
+            Log("✗ 全部跑一遍失败：" + ex.Message);
+        }
     }
 
     private static LauncherAction FindAction(string name) =>

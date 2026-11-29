@@ -29,7 +29,47 @@ public partial class MapViewerRoot : Control
             }
 
             var view = new MapView(data);
-            AddChild(view);
+
+            // 2× 超采样：SubViewport 用 2 倍像素尺寸 + 画布变换 ×2，
+            // 界面布局仍是原生尺寸（字号不变），渲染时整体放大 2 倍，最后缩小显示 → 全画面抗锯齿。
+            if (Array.Exists(args, a => a == "--no-ssaa"))
+            {
+                AddChild(view);
+            }
+            else
+            {
+                var native = GetViewportRect().Size;
+                var sub = new SubViewport
+                {
+                    Size = new Vector2I((int)native.X * 2, (int)native.Y * 2),
+                    RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
+                    TransparentBg = false,
+                };
+                view.Size = native;
+                view.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
+                sub.AddChild(view);
+                AddChild(sub);
+                // 必须等 SubViewport 进树之后才能设画布变换（否则 canvas_map 里还没有它）
+                sub.SetDeferred(SubViewport.PropertyName.CanvasTransform, new Transform2D(2f, 0f, 0f, 2f, 0f, 0f));
+
+                var tex = new TextureRect
+                {
+                    Texture = sub.GetTexture(),
+                    ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                    StretchMode = TextureRect.StretchModeEnum.Scale,
+                    MouseFilter = Control.MouseFilterEnum.Stop,
+                };
+                tex.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+                tex.GuiInput += ev =>
+                {
+                    if (ev is not InputEventMouse m) return;
+                    var copy = (InputEventMouse)m.Duplicate();
+                    copy.Position *= 2f;
+                    copy.GlobalPosition *= 2f;
+                    sub.PushInput(copy, true);
+                };
+                AddChild(tex);
+            }
 
             if (Array.Exists(args, a => a == "--no-fill")) view.DebugHideFill();
         if (Array.Exists(args, a => a == "--no-silk")) view.DebugHideSilk();

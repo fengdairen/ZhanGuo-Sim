@@ -283,6 +283,7 @@ let nations = (DATA.nations || []).map(n => ({
   id: n.id, name: n.name || n.id, state: n.state || '', color: n.color || '#7a6248'
 }));
 let selRealmNation = null;   // 当前选中地块所属国家（同国一起高亮）
+let nationsSaved = JSON.stringify(nations);
 const cities = DATA.cities;
 const regions = DATA.regions || [];
 let owner = {};
@@ -2111,8 +2112,13 @@ async function pushSave(){
     claims = outClaims;          // 内存也同步：迁移写回的几何下一轮就能直接用
     const body = JSON.stringify({version:2, canvas:[W,H], edges, claims: outClaims});   // nations 单独存 nations.json
     try{
-      await fetch('/api/nations/save', {method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({version:1, nations})});
+      // 只有国家表真的改了才写：否则每次存边界都会把 nations.json 用内存里的旧色盖回去
+      const nj = JSON.stringify(nations);
+      if (nj !== nationsSaved){
+        await fetch('/api/nations/save', {method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({version:1, nations})});
+        nationsSaved = nj;
+      }
     }catch(_){}
     const r = await fetch('/api/borders/save', {method:'POST',
       headers:{'Content-Type':'application/json'}, body});

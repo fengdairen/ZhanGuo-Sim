@@ -9,7 +9,7 @@ namespace ZhanGuo.Map.UI;
 /// </summary>
 public partial class MapView : Control
 {
-    private const float MaxZoom = 1.5f;
+    private const float MaxZoom = 2.0f;
     private const int TopBar = 64;
     private const int RightPanel = 320;
 
@@ -202,6 +202,7 @@ public partial class MapView : Control
     private bool _showMountains = true;
     private readonly MapVectorLayer _vectors;
     private readonly Sprite2D _borders;
+    private MapParcelVectorLayer _parcelLines = null!;
     private readonly ShaderMaterial _borderMat;
     private readonly MapCityLayer _cities;
     private readonly MapFrameLayer _frame;
@@ -402,6 +403,11 @@ public partial class MapView : Control
         _vectors.AddChild(_borders);
         _vectors.MoveChild(_borders, Mathf.Max(0, _vectors.GetChildCount() - 2));   // 河流之后、海岸之前
 
+        // 放大用的矢量地块边界（在 shader 边界之上，避免位图阶梯）
+        _parcelLines = new MapParcelVectorLayer { Data = _data };
+        _parcelLines.Build();
+        _world.AddChild(_parcelLines);
+
         _cities = new MapCityLayer(_data) { ZIndex = 2 };
         _world.AddChild(_cities);
 
@@ -571,7 +577,16 @@ public partial class MapView : Control
         _fillMat.SetShaderParameter("flat_fill", 1f - lod);
         _fillMat.SetShaderParameter("fill_alpha", Mathf.Lerp(0.80f, 0.42f, lod));
         _fillMat.SetShaderParameter("shade_strength", 0.15f * lod);
-        _borderMat.SetShaderParameter("internal_alpha", _showInternal ? Mathf.Lerp(0.05f, 0.58f, lod) : 0f);
+        var innerVis = Mathf.SmoothStep(0.32f, 0.78f, _zoom);   // 远看：地块线彻底不画
+        // 推近到 0.95x 以上改由矢量层画（shader 线跟着位图阶梯走，放大会露齿）
+        var vectorLines = _zoom >= 0.95f;
+        _borderMat.SetShaderParameter("internal_alpha",
+            (_showInternal && !vectorLines && _parcelLines != null) ? 0.58f * innerVis : 0f);
+        if (_parcelLines != null)
+        {
+            _parcelLines.SetZoom(_zoom);
+            _parcelLines.Visible = _showInternal && vectorLines;
+        }
         _borderMat.SetShaderParameter("internal_width_px", Mathf.Lerp(0.8f, 1.6f, lod));
         _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride : Mathf.Lerp(2.4f, 3.0f, lod));
 

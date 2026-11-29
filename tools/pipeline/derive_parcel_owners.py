@@ -129,6 +129,16 @@ def from_authoritative(claims, index_of, nations) -> int:
 
     write_nation_centroids(claims, table, nations, index_of)
 
+    # nations.txt 也要跟着写：颜色/名字改了而这里不写，游戏里就还是旧色
+    nat_doc = {"nations": [
+        {"index": index_of[n["id"]], "id": n["id"], "name": n["name"],
+         "state": n.get("state", ""), "color": n.get("color", "#808080")}
+        for n in sorted(nations, key=lambda n: index_of.get(n["id"], 999))
+        if n["id"] in index_of
+    ]}
+    (ASSETS / "nations.txt").write_text(json.dumps(nat_doc, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
     OUT_REPORT.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         "# 地块归属（来源：data/map/parcel_owners.csv，地块归属控制台）\n",

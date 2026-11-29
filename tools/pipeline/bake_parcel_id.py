@@ -316,6 +316,22 @@ def main() -> int:
     (OUT_ASSETS / "parcel_id_8192.png.bin").write_bytes(raw)
     print(f"parcel_id {id_size[0]}x{id_size[1]}  png={len(raw)/1e6:.2f} MB  {time.time()-t0:.1f}s")
 
+    # 1-a) 轮廓（放大时画矢量边界，避免位图阶梯）
+    rings = []
+    for c in claims:
+        r = c.get("ring") or []
+        if len(r) < 3:
+            continue
+        rings.append({
+            "id": pid_of(c),
+            "ring": [[round(x, 1), round(y, 1)] for x, y in r],
+            "holes": [[[round(x, 1), round(y, 1)] for x, y in h] for h in (c.get("holes") or []) if len(h) >= 3],
+        })
+    ring_path = OUT_ASSETS / "parcel_rings.json"
+    ring_path.write_text(json.dumps({"canvas": list(canvas), "parcels": rings},
+                                    ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"parcel_rings {len(rings)}  {ring_path.stat().st_size/1e6:.2f} MB")
+
     # 1b) 记下源文件哈希：启动台靠它判断"地块改过、图没重烘"（mtime 会被无关操作碰到）
     (OUT_ASSETS / "parcel_source.txt").write_text(
         json.dumps({"source": "data/map/borders.json",

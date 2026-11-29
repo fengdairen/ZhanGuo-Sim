@@ -24,6 +24,14 @@ public sealed class NationInfo
 }
 
 /// <summary>国名标注：国家领土的重心 + 面积（面积用来定字号）。</summary>
+/// <summary>地块轮廓（放大时画矢量边界）。</summary>
+public sealed class ParcelShape
+{
+    public int Id;
+    public Vector2[] Ring = System.Array.Empty<Vector2>();
+    public List<Vector2[]> Holes = new();
+}
+
 public sealed class NationSpot
 {
     public int Index;
@@ -114,6 +122,9 @@ public sealed class MapData
     /// <summary>国名标注点位（按地块面积加权的质心，derive_parcel_owners.py 写）。</summary>
     public List<NationSpot> NationSpots { get; } = new();
 
+    /// <summary>地块轮廓（parcel_rings.json）。</summary>
+    public List<ParcelShape> ParcelShapes { get; } = new();
+
     public List<Vector2[]> Sea { get; }
     public List<LakeGeo> Lakes { get; }
     public List<RiverGeo> Rivers { get; }
@@ -128,7 +139,7 @@ public sealed class MapData
     private MapData(ParcelMeta meta, List<NationInfo> nations, byte[] owners,
         List<Vector2[]> sea, List<LakeGeo> lakes, List<RiverGeo> rivers, List<CoastGeo> coasts,
         List<CityGeo> cities, List<RiverLabel> riverLabels, List<TribeGeo> tribes,
-        Dictionary<int, string> parcelNames, List<NationSpot> nationSpots)
+        Dictionary<int, string> parcelNames, List<NationSpot> nationSpots, List<ParcelShape> parcelShapes)
     {
         Meta = meta;
         Owners = owners;
@@ -143,6 +154,7 @@ public sealed class MapData
         Tribes = tribes;
         ParcelNames = parcelNames;
         NationSpots.AddRange(nationSpots);
+        ParcelShapes.AddRange(parcelShapes);
         Meta.TexelWorld = meta.Canvas.X / meta.IdSize.X;
     }
 
@@ -153,6 +165,8 @@ public sealed class MapData
         var owners = ReadOwners();
         var parcelNames = ReadParcelNames();
         var nationSpots = ReadNationSpots();
+        var parcelShapes = ReadParcelShapes();
+        parcelShapes = parcelShapes;
         var sea = ReadSea();
         var lakes = ReadLakes();
         var rivers = ReadRivers();
@@ -165,7 +179,7 @@ public sealed class MapData
                  + $"nations={nations.Count} owned={CountOwned(owners)} sea={sea.Count} lakes={lakes.Count} "
                  + $"rivers={rivers.Count} coast={coasts.Count} cities={cities.Count} riverLabels={riverLabels.Count} "
                  + $"tribes={tribes.Count}");
-        return new MapData(meta, nations, owners, sea, lakes, rivers, coasts, cities, riverLabels, tribes, parcelNames, nationSpots);
+        return new MapData(meta, nations, owners, sea, lakes, rivers, coasts, cities, riverLabels, tribes, parcelNames, nationSpots, parcelShapes);
     }
 
     private static int CountOwned(byte[] owners)
@@ -317,6 +331,37 @@ public sealed class MapData
             if (int.TryParse(id, out var pid)) map[pid] = Csv.Get(r, h, "name");
         }
         return map;
+    }
+
+    private static List<ParcelShape> ReadParcelShapes()
+    {
+        var list = new List<ParcelShape>();
+        var path = "res://src/ZhanGuo.Map/assets/map/parcel_rings.json";
+        string text;
+        try { text = Godot.FileAccess.GetFileAsString("res://assets/map/parcel_rings.json"); }
+        catch { return list; }
+        if (string.IsNullOrEmpty(text)) return list;
+        using var doc = JsonDocument.Parse(text);
+        if (!doc.RootElement.TryGetProperty("parcels", out var arr)) return list;
+        foreach (var e in arr.EnumerateArray())
+        {
+            var shape = new ParcelShape { Id = e.GetProperty("id").GetInt32() };
+            shape.Ring = ReadRing(e.GetProperty("ring"));
+            if (e.TryGetProperty("holes", out var holes))
+                foreach (var h in holes.EnumerateArray())
+                    shape.Holes.Add(ReadRing(h));
+            if (shape.Ring.Length >= 3) list.Add(shape);
+        }
+        return list;
+    }
+
+    private static Vector2[] ReadRing(JsonElement arr)
+    {
+        var pts = new Vector2[arr.GetArrayLength()];
+        var i = 0;
+        foreach (var p in arr.EnumerateArray())
+            pts[i++] = new Vector2(p[0].GetSingle(), p[1].GetSingle());
+        return pts;
     }
 
     private static List<NationSpot> ReadNationSpots()

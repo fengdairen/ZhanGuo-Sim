@@ -41,7 +41,7 @@ public partial class App : Application
 
             // 单实例：第二次双击不再"杀掉/顶掉"第一个窗口，而是把它叫到前台。
             _single = new Mutex(true, @"Local\ZhanGuo.Launcher.Single", out var isFirst);
-            if (!isFirst && !e.Args.Contains("--selftest") && !e.Args.Contains("--smoke-ui")
+            if (!isFirst && !e.Args.Contains("--new") && !e.Args.Contains("--selftest") && !e.Args.Contains("--smoke-ui")
                 && !e.Args.Contains("--screenshot") && e.Args.All(a => !a.StartsWith("--run-action=")))
             {
                 Boot("another instance is running -> activate it and exit");

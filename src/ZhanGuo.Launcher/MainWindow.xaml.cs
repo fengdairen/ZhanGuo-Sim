@@ -289,6 +289,7 @@ public partial class MainWindow : Window
                 UseShellExecute = true,
                 Verb = "runas",
                 WorkingDirectory = _repo,
+                ArgumentList = { "--new" },   // 绕过单实例：本进程随后就退出
             });
             Log("已请求以管理员身份重启；UAC 点“是”后新窗口会以 High 完整性运行，浏览器交接可用");
             Application.Current.Shutdown();

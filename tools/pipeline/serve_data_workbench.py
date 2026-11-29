@@ -38,6 +38,7 @@ PARCEL_OWNERS = ROOT / "data" / "map" / "parcel_owners.csv"
 PARCEL_BACKUP = ROOT / "data" / "map" / "_editor" / "_backup"
 ASSETS_MAP = ROOT / "src" / "ZhanGuo.Map" / "assets" / "map"
 BORDERS_JSON = ROOT / "data" / "map" / "borders.json"
+FACTIONS = ROOT / "data" / "map" / "factions.json"
 
 # 流水线的四个步骤：脚本、产物、说明
 PIPELINE = {
@@ -302,6 +303,13 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(json.loads(NATIONS.read_text(encoding="utf-8-sig")))
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/factions/load"):
+            try:
+                if not FACTIONS.exists():
+                    return self._json({"version": 1, "factions": []})
+                return self._json(json.loads(FACTIONS.read_text(encoding="utf-8-sig")))
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/pipeline/status"):
             try:
                 return self._json(pipeline_status())
@@ -357,6 +365,17 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        if self.path.startswith("/api/factions/save"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                if not isinstance(data.get("factions"), list):
+                    return self._json({"error": "factions 必须是数组"}, 400)
+                FACTIONS.parent.mkdir(parents=True, exist_ok=True)
+                FACTIONS.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+                return self._json({"ok": True, "count": len(data["factions"])})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/pipeline/run"):
             try:
                 n = int(self.headers.get("Content-Length") or 0)

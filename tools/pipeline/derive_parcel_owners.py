@@ -62,6 +62,94 @@ def _ring_centroid(ring):
     return abs(a), cx / (6 * a), cy / (6 * a)
 
 
+def _shade(hex_color: str, k: float) -> str:
+    h = (hex_color or "#888888").lstrip("#")
+    if len(h) != 6:
+        return "#888888"
+    c = [int(h[i:i + 2], 16) for i in (0, 2, 4)]
+    c = [max(0, min(255, round(v + (255 - v) * k if k >= 0 else v * (1 + k)))) for v in c]
+    return "#" + "".join(f"{v:02x}" for v in c)
+
+
+def write_factions(claims, table, nations, index_of) -> None:
+    """势力（家族/封君）：本质是半独立国家，有独立税收、上缴贡赋，无独立外交。
+
+    产物：
+      assets/map/faction_owners.csv   地块 → 势力 index
+      assets/map/factions.txt         势力表（index/id/name/nation/color/tribute）
+      assets/map/faction_centroids.csv 势力标注位置（面积加权质心）
+    """
+    import csv as _csv
+
+    fac_path = REPO / "data/map/factions.json"
+    raw = []
+    if fac_path.exists():
+        raw = json.loads(fac_path.read_text(encoding="utf-8")).get("factions") or []
+    by_id = {f.get("id"): f for f in raw if f.get("id")}
+
+    used = sorted({f for _, f in table.values() if f})
+    nat_of = {f["id"]: f.get("nation", "") for f in raw if f.get("id")}
+    for fid in used:
+        if fid not in nat_of:
+            nat_of[fid] = table and next((n for n, f in table.values() if f == fid), "")
+
+    # 颜色：同国同色系，按该国势力顺序调深浅
+    per_nation_seen: dict[str, int] = {}
+    index_of_fac: dict[str, int] = {}
+    doc = []
+    for fid in sorted(used):
+        nat = nat_of.get(fid, "")
+        k = per_nation_seen.get(nat, 0)
+        per_nation_seen[nat] = k + 1
+        ncolor = next((n.get("color", "#888888") for n in nations if n["id"] == nat), "#888888")
+        info = by_id.get(fid, {})
+        idx = len(doc) + 1
+        index_of_fac[fid] = idx
+        doc.append({
+            "index": idx,
+            "id": fid,
+            "name": info.get("name") or fid,
+            "nation": nat,
+            "nation_index": index_of.get(nat, 0),
+            "tribute": info.get("tribute", 0.3),
+            "color": _shade(ncolor, -0.25 + (k % 6) * 0.12),
+        })
+
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    with (ASSETS / "faction_owners.csv").open("w", encoding="utf-8", newline="") as f:
+        f.write("parcel_id,faction_index,faction_id,nation_index\n")
+        for c in claims:
+            cid = str(c["id"])
+            nat, fac = table.get(cid, ("", ""))
+            idx = index_of_fac.get(fac, 0)
+            f.write(f"{int(cid.lstrip('pP'))},{idx},{fac},{index_of.get(nat, 0)}\n")
+
+    (ASSETS / "factions.txt").write_text(
+        json.dumps({"factions": doc}, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    # 质心
+    acc: dict[str, list[float]] = {}
+    for c in claims:
+        cid = str(c["id"])
+        fac = table.get(cid, ("", ""))[1]
+        if not fac or not c.get("ring"):
+            continue
+        area, cx, cy = _ring_centroid(c["ring"])
+        if area <= 0:
+            continue
+        e = acc.setdefault(fac, [0.0, 0.0, 0.0])
+        e[0] += area; e[1] += cx * area; e[2] += cy * area
+    with (ASSETS / "faction_centroids.csv").open("w", encoding="utf-8", newline="") as f:
+        f.write("faction_index,faction_id,name,nation,area,cx,cy\n")
+        for fid, (area, sx, sy) in sorted(acc.items(), key=lambda kv: -kv[1][0]):
+            idx = index_of_fac.get(fid, 0)
+            if not idx:
+                continue
+            name = next((d["name"] for d in doc if d["id"] == fid), fid)
+            f.write(f"{idx},{fid},{name},{nat_of.get(fid,'')},{area:.1f},{sx/area:.2f},{sy/area:.2f}\n")
+    print(f"factions {len(doc)} used={len(used)} centroids={len(acc)}")
+
+
 def write_national_mask() -> None:
     """烘焙"国界掩码"：相邻 texel 归属不同（且都不是无主/海）的边上标 255。
 
@@ -180,6 +268,7 @@ def from_authoritative(claims, index_of, nations) -> int:
 
     write_nation_centroids(claims, table, nations, index_of)
     write_national_mask()
+    write_factions(claims, table, nations, index_of)
 
     # nations.txt 也要跟着写：颜色/名字改了而这里不写，游戏里就还是旧色
     nat_doc = {"nations": [

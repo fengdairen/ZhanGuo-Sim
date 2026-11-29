@@ -23,6 +23,19 @@ public sealed class NationInfo
     public Color Color;
 }
 
+/// <summary>地方势力（半独立政权：独立税收、上缴贡赋、无独立外交）。</summary>
+public sealed class FactionInfo
+{
+    public int Index;
+    public string Id = "";
+    public string Name = "";
+    public string Nation = "";
+    public int NationIndex;
+    public Color Color;
+    public Vector2 Center;
+    public float Area;
+}
+
 /// <summary>国名标注：国家领土的重心 + 面积（面积用来定字号）。</summary>
 /// <summary>地块轮廓（放大时画矢量边界）。</summary>
 public sealed class ParcelShape
@@ -122,6 +135,9 @@ public sealed class MapData
     /// <summary>国名标注点位（按地块面积加权的质心，derive_parcel_owners.py 写）。</summary>
     public List<NationSpot> NationSpots { get; } = new();
 
+    /// <summary>势力表（factions.txt）+ 标注位置。</summary>
+    public List<FactionInfo> Factions { get; } = new();
+
     /// <summary>地块轮廓（parcel_rings.json）。</summary>
     public List<ParcelShape> ParcelShapes { get; } = new();
 
@@ -154,6 +170,7 @@ public sealed class MapData
         Tribes = tribes;
         ParcelNames = parcelNames;
         NationSpots.AddRange(nationSpots);
+        Factions.AddRange(FactionList);
         ParcelShapes.AddRange(parcelShapes);
         Meta.TexelWorld = meta.Canvas.X / meta.IdSize.X;
     }
@@ -331,6 +348,91 @@ public sealed class MapData
             if (int.TryParse(id, out var pid)) map[pid] = Csv.Get(r, h, "name");
         }
         return map;
+    }
+
+    private static readonly byte[] FactionOwners = ReadFactionOwners();
+    private static readonly List<FactionInfo> FactionList = ReadFactions();
+
+    private static byte[] ReadFactionOwners()
+    {
+        var arr = new byte[OwnershipSize];
+        var path = "res://assets/map/faction_owners.csv";
+        if (!Godot.FileAccess.FileExists(path)) return arr;
+        var rows = Csv.Parse(Godot.FileAccess.GetFileAsString(path));
+        if (rows.Count == 0) return arr;
+        var h = Csv.Header(rows[0]);
+        foreach (var r in rows.Skip(1))
+        {
+            if (!int.TryParse(Csv.Get(r, h, "parcel_id"), out var pid)) continue;
+            if (!int.TryParse(Csv.Get(r, h, "faction_index"), out var fi)) continue;
+            if (pid > 0 && pid < OwnershipSize) arr[pid] = (byte)fi;
+        }
+        return arr;
+    }
+
+    private static List<FactionInfo> ReadFactions()
+    {
+        var list = new List<FactionInfo>();
+        var path = "res://assets/map/factions.txt";
+        if (!Godot.FileAccess.FileExists(path)) return list;
+        var spots = new Dictionary<int, (Vector2 Center, float Area)>();
+        var cpath = "res://assets/map/faction_centroids.csv";
+        if (Godot.FileAccess.FileExists(cpath))
+        {
+            var rows = Csv.Parse(Godot.FileAccess.GetFileAsString(cpath));
+            if (rows.Count > 1)
+            {
+                var h = Csv.Header(rows[0]);
+                foreach (var r in rows.Skip(1))
+                {
+                    if (!int.TryParse(Csv.Get(r, h, "faction_index"), out var i)) continue;
+                    if (!float.TryParse(Csv.Get(r, h, "cx"), out var cx)) continue;
+                    if (!float.TryParse(Csv.Get(r, h, "cy"), out var cy)) continue;
+                    float.TryParse(Csv.Get(r, h, "area"), out var area);
+                    spots[i] = (new Vector2(cx, cy), area);
+                }
+            }
+        }
+        using var doc = JsonDocument.Parse(Godot.FileAccess.GetFileAsString(path));
+        if (!doc.RootElement.TryGetProperty("factions", out var arr)) return list;
+        foreach (var e in arr.EnumerateArray())
+        {
+            var f = new FactionInfo
+            {
+                Index = e.GetProperty("index").GetInt32(),
+                Id = e.TryGetProperty("id", out var id) ? id.GetString() ?? "" : "",
+                Name = e.TryGetProperty("name", out var nm) ? nm.GetString() ?? "" : "",
+                Nation = e.TryGetProperty("nation", out var na) ? na.GetString() ?? "" : "",
+                Color = Color.FromHtml(e.TryGetProperty("color", out var co) ? co.GetString() ?? "#888888" : "#888888"),
+            };
+            if (e.TryGetProperty("nation_index", out var ni)) f.NationIndex = ni.GetInt32();
+            if (spots.TryGetValue(f.Index, out var sp)) { f.Center = sp.Center; f.Area = sp.Area; }
+            list.Add(f);
+        }
+        return list;
+    }
+
+    /// <summary>势力归属纹理（4096×1 R8）。</summary>
+    public Texture2D LoadFactionOwnersTexture()
+    {
+        var image = Image.CreateFromData(OwnershipSize, 1, false, Image.Format.R8, FactionOwners);
+        var texture = ImageTexture.CreateFromImage(image);
+        image.Dispose();
+        return texture;
+    }
+
+    /// <summary>势力调色板（256×1 RGBA8，索引 = 势力号）。</summary>
+    public Texture2D LoadFactionPaletteTexture()
+    {
+        var image = Image.CreateEmpty(256, 1, false, Image.Format.Rgba8);
+        for (var i = 0; i < 256; i++)
+        {
+            var f = FactionList.FirstOrDefault(x => x.Index == i);
+            image.SetPixel(i, 0, f == null ? new Color(0, 0, 0, 0) : f.Color);
+        }
+        var texture = ImageTexture.CreateFromImage(image);
+        image.Dispose();
+        return texture;
     }
 
     private static List<ParcelShape> ReadParcelShapes()

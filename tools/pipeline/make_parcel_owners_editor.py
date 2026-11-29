@@ -69,6 +69,8 @@ HTML = r"""<!doctype html>
   <h1>地块归属</h1>
   <div class="sub" id="fileLine">载入中…</div>
   <div id="nations"></div>
+  <div class="sub" id="modeLine">国家层：选国 → 左键刷</div>
+  <div id="factions"></div>
   <div class="row" style="align-items:center">
     <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer">
       <input type="checkbox" id="showNames"> 显示地块名
@@ -97,6 +99,7 @@ let showNames = localStorage.getItem('po.showNames') === '1';
 let s = 0.12, ox = 0, oy = 0;
 let dragging = null;      // {mode:'paint'|'pan', x0,y0, moved}
 let dirty = false, saveTimer = null, lastPaint = null, ownersFile = '';
+let factions = [], selFaction = '', factionMode = false, factionsSaved = '';
 let off = document.createElement('canvas'), offCtx = off.getContext('2d');
 
 function toast(msg, ms){
@@ -221,6 +224,16 @@ function fit(){
   draw();
 }
 
+function shade(hex, k){
+  const n = parseInt((hex || '#888888').replace('#',''), 16);
+  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v =>
+    Math.max(0, Math.min(255, Math.round(k >= 0 ? v + (255 - v) * k : v * (1 + k)))));
+  return '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+}
+function factionColor(f, i){
+  const nat = nations.find(n => n.id === f.nation);
+  return shade(nat ? nat.color : '#888888', -0.25 + (i % 6) * 0.12);
+}
 function renderNations(){
   const box = $('nations'); box.innerHTML = '';
   const count = {};
@@ -228,21 +241,67 @@ function renderNations(){
   const items = [{ id: '', name: '（无主 / 橡皮）', color: '#c9b79a' }].concat(nations);
   for (const n of items){
     const b = document.createElement('button');
-    b.className = 'nat' + (n.id === sel ? ' sel' : '');
+    b.className = 'nat' + (!factionMode && n.id === sel ? ' sel' : '');
     b.innerHTML = '<span class="sw" style="background:' + (n.color || '#999') + '"></span>'
       + '<span class="nm">' + (n.name || n.id) + '</span>'
       + '<span class="ct">' + (count[n.id] || 0) + '</span>';
-    b.onclick = () => { sel = n.id; renderNations(); };
+    b.onclick = () => { sel = n.id; factionMode = false; selFaction = ''; renderNations(); draw(); };
     box.appendChild(b);
   }
+  renderFactions();
+}
+function renderFactions(){
+  const box = $('factions'); box.innerHTML = '';
+  const line = $('modeLine');
+  if (!sel){ line.textContent = '先选一个国家，再选它的地方势力'; return; }
+  const nat = nations.find(n => n.id === sel) || { name: sel };
+  const mine = factions.filter(f => f.nation === sel);
+  const fcount = {};
+  for (const c of claims){ const o = owners[c.id]; if (o && o.n === sel && o.f) fcount[o.f] = (fcount[o.f] || 0) + 1; }
+  line.textContent = (factionMode ? '势力层：' : '国家层：') + (nat.name || sel)
+    + ' · ' + (factionMode ? '左键刷势力、右键清除' : '左键刷国家');
+  const mk = (id, name, color, n) => {
+    const b = document.createElement('button');
+    b.className = 'nat' + (factionMode && id === selFaction ? ' sel' : '');
+    b.innerHTML = '<span class="sw" style="background:' + color + '"></span>'
+      + '<span class="nm">' + name + '</span><span class="ct">' + n + '</span>';
+    b.onclick = () => { factionMode = true; selFaction = id; renderNations(); draw(); };
+    return b;
+  };
+  box.appendChild(mk('', '（直辖）', shade((nations.find(x => x.id === sel) || {}).color || '#888', -0.45),
+                     (countNation(sel) - Object.values(fcount).reduce((a, b2) => a + b2, 0))));
+  mine.forEach((f, i) => {
+    const b = mk(f.id, f.name, factionColor(f, i), fcount[f.id] || 0);
+    const ed = document.createElement('span');
+    ed.textContent = ' ✎'; ed.style.cursor = 'pointer'; ed.title = '重命名';
+    ed.onclick = ev => { ev.stopPropagation(); const v = prompt('势力名', f.name); if (v && v.trim()){ f.name = v.trim(); factionsSaved = ''; scheduleSave(); renderNations(); } };
+    b.appendChild(ed);
+    box.appendChild(b);
+  });
+  const add = document.createElement('button');
+  add.className = 'nat'; add.textContent = '＋ 新增势力';
+  add.onclick = () => {
+    const v = prompt('新势力名（如 田氏）'); if (!v || !v.trim()) return;
+    const id = 'f' + String(factions.length + 1).padStart(3, '0') + Math.random().toString(36).slice(2, 5);
+    factions.push({ id, name: v.trim(), nation: sel, tribute: 0.3 });
+    factionsSaved = ''; scheduleSave(); renderNations();
+  };
+  box.appendChild(add);
+}
+function countNation(nid){
+  let k = 0;
+  for (const c of claims){ const o = owners[c.id]; if (o && o.n === nid) k++; }
+  return k;
 }
 
-function setOwner(c, nationId, silent){
+function setOwner(c, nationId, factionId){
   if (!c) return false;
-  const cur = owners[c.id] && owners[c.id].n || '';
-  if (cur === nationId) return false;
-  if (nationId) owners[c.id] = { n: nationId, f: '' };
-  else delete owners[c.id];
+  const o = owners[c.id] || {};
+  const curN = o.n || '', curF = (factionMode ? (o.f || '') : '');
+  if (curN === nationId && (!factionMode || curF === (factionId || ''))) return false;
+  if (nationId){
+    owners[c.id] = { n: nationId, f: factionMode ? (factionId || '') : (o.f || '') };
+  } else delete owners[c.id];
   dirty = true;
   markDirty();
   return true;
@@ -260,6 +319,12 @@ async function save(){
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ owners }) });
     const j = await res.json();
     if (!res.ok) throw new Error(j.error || ('HTTP ' + res.status));
+    const fj = JSON.stringify({ version: 1, factions });
+    if (fj !== factionsSaved){
+      await fetch('/api/factions/save', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: fj });
+      factionsSaved = fj;
+    }
     dirty = false; markDirty(); renderNations();
     toast('已保存 ' + j.owned + ' 块 · ' + j.at);
   }catch(e){ toast('保存失败：' + e.message, 4000); }
@@ -285,11 +350,14 @@ async function reloadClaims(silent){
 
 async function load(){
   try{
-    const [b, n, o] = await Promise.all([
+    const [b, n, o, fa] = await Promise.all([
       fetch('/api/borders/load').then(r => r.json()),
       fetch('/api/nations/load').then(r => r.json()),
       fetch('/api/parcel_owners/load').then(r => r.json()),
+      fetch('/api/factions/load').then(r => r.json()),
     ]);
+    factions = (fa && fa.factions) || [];
+    factionsSaved = JSON.stringify({ version: 1, factions });
     claims = (b.claims || []).filter(c => c.ring && c.ring.length > 3)
       .sort((a, b2) => (b2.area || 0) - (a.area || 0));
     for (const c of claims){
@@ -313,7 +381,7 @@ cv.addEventListener('mousedown', e => {
   const [wx, wy] = screenToWorld(e.clientX, e.clientY);
   const c = hit(wx, wy);
   if (e.button === 0){
-    if (setOwner(c, sel)) { hover = c; scheduleDraw(); }
+    if (setOwner(c, sel, selFaction)) { hover = c; scheduleDraw(); }
     dragging = { mode: 'paint', x0: e.clientX, y0: e.clientY };
   } else if (e.button === 1 || e.button === 2){
     dragging = { mode: 'pan', x0: e.clientX, y0: e.clientY, ox, oy, moved: false };
@@ -329,7 +397,7 @@ cv.addEventListener('mousemove', e => {
   }
   if (dragging && dragging.mode === 'paint'){
     const c = hit(wx, wy);
-    if (c && c !== lastPaint){ if (setOwner(c, sel)) { hover = c; scheduleDraw(); } }
+    if (c && c !== lastPaint){ if (setOwner(c, sel, selFaction)) { hover = c; scheduleDraw(); } }
     lastPaint = c;
     return;
   }

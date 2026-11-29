@@ -31,7 +31,8 @@ public partial class MapViewerRoot : Control
             var view = new MapView(data);
             AddChild(view);
 
-            if (Array.Exists(args, a => a == "--parcels"))
+            if (Array.Exists(args, a => a == "--faction")) view.SetFactionMode(true);
+        if (Array.Exists(args, a => a == "--parcels"))
                 view.SetDebugParcels(true);
 
             var bw = ParseFloat(args, "--border-width=", 0);

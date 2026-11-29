@@ -38,6 +38,9 @@ public partial class MapView : Control
         uniform sampler2D parcel_dist : filter_linear, repeat_disable;
         uniform sampler2D owners : filter_nearest, repeat_disable;
         uniform sampler2D palette : filter_nearest, repeat_disable;
+        uniform sampler2D faction_owners : filter_nearest, repeat_disable;
+        uniform sampler2D faction_palette : filter_nearest, repeat_disable;
+        uniform bool faction_mode = false;
         uniform sampler2D parcel_palette : filter_nearest, repeat_disable;
         uniform bool debug_parcels = false;
         uniform bool fast_fill = false;
@@ -55,23 +58,31 @@ public partial class MapView : Control
             return int(c.r * 255.0 + 0.5) + int(c.g * 255.0 + 0.5) * 256;
         }
 
-        int owner_of(int p) {
+        int nation_of(int p) {
             if (p <= 0) return 0;
             return int(texture(owners, vec2((float(p) + 0.5) / 4096.0, 0.5)).r * 255.0 + 0.5);
+        }
+
+        int faction_of(int p) {
+            if (p <= 0) return 0;
+            return int(texture(faction_owners, vec2((float(p) + 0.5) / 4096.0, 0.5)).r * 255.0 + 0.5);
         }
 
         vec3 color_of(int p) {
             if (debug_parcels)
                 return texture(parcel_palette, vec2((float(p) + 0.5) / 2048.0, 0.5)).rgb;
-            int n = owner_of(p);
+            int n = nation_of(p);
             if (n <= 0) return vec3(0.0);
+            int f = faction_mode ? faction_of(p) : 0;
+            if (f > 0)
+                return texture(faction_palette, vec2((float(f) + 0.5) / 256.0, 0.5)).rgb;
             return texture(palette, vec2((float(n) + 0.5) / 256.0, 0.5)).rgb;
         }
 
         vec3 fill_at(vec2 uv) {
             int p = parcel_at(uv);
             if (p <= 0) return vec3(0.0);
-            if (!debug_parcels && owner_of(p) <= 0) return vec3(0.0);
+            if (!debug_parcels && nation_of(p) <= 0) return vec3(0.0);
             return color_of(p);
         }
 
@@ -104,7 +115,8 @@ public partial class MapView : Control
             rgb = mix(rgb, vec3(0.22, 0.16, 0.11), inner * shade_strength * (1.0 - flat_fill));
 
             int pc = parcel_at(UV);
-            int n0 = owner_of(pc);
+            int n0 = nation_of(pc);
+            int f0 = faction_mode ? faction_of(pc) : 0;
             float sel = (n0 > 0 && n0 == selected_nation) ? 1.0 : 0.0;
             float hov = (n0 > 0 && n0 == hover_nation) ? 1.0 : 0.0;
             float base_alpha = debug_parcels ? 0.55 : fill_alpha;
@@ -137,13 +149,26 @@ public partial class MapView : Control
             return int(c.r * 255.0 + 0.5) + int(c.g * 255.0 + 0.5) * 256;
         }
 
-        int owner_of(int p) {
+        uniform sampler2D faction_owners : filter_nearest, repeat_disable;
+        uniform sampler2D faction_palette : filter_nearest, repeat_disable;
+        uniform bool faction_mode = false;
+
+        int nation_of(int p) {
             if (p <= 0) return 0;
             return int(texture(owners, vec2((float(p) + 0.5) / 4096.0, 0.5)).r * 255.0 + 0.5);
         }
 
+        int faction_of(int p) {
+            if (p <= 0) return 0;
+            return int(texture(faction_owners, vec2((float(p) + 0.5) / 4096.0, 0.5)).r * 255.0 + 0.5);
+        }
+
         vec3 nation_color(int n) {
             return texture(palette, vec2((float(n) + 0.5) / 256.0, 0.5)).rgb;
+        }
+
+        vec3 faction_color(int f) {
+            return texture(faction_palette, vec2((float(f) + 0.5) / 256.0, 0.5)).rgb;
         }
 
         void fragment() {
@@ -155,30 +180,31 @@ public partial class MapView : Control
                 vec2 g = vec2(dFdx(d), dFdy(d));
                 if (dot(g, g) > 1e-12) {
                     vec2 dir = -normalize(g);
-
                     int p0 = parcel_at(UV);
-                    // 步长至少 2.5 texel：nearest 采样下太小的步长会落回原 texel。
-                    // 两侧都采：边界像素的距离场梯度方向不可靠，单侧采样会让国界碎成虚线。
                     float step_world = max(d + 2.0 / zoom, 2.5 * texel_world);
                     vec2 duv = dir * step_world / canvas_size;
                     int pA = parcel_at(UV + duv);
                     int pB = parcel_at(UV - duv);
                     int p1 = (pA != p0) ? pA : pB;
 
-                    int n0 = owner_of(p0);
-                    int n1 = owner_of(p1);
+                    int n0 = nation_of(p0);
+                    int n1 = nation_of(p1);
+                    float f0 = faction_mode ? float(faction_of(p0)) : 0.0;
+                    float f1 = faction_mode ? float(faction_of(p1)) : 0.0;
                     if (n0 != 0 && n1 != 0) {
+                        bool same = faction_mode ? (f0 == f1) : (n0 == n1);
                         bool sel = (n0 == selected_nation) || (n1 == selected_nation);
-                        float halfw = ((n0 == n1 ? internal_width_px : width_px) * 0.5 + (sel ? 0.7 : 0.0)) / zoom;
+                        float halfw = ((same ? internal_width_px : width_px) * 0.5 + (sel ? 0.7 : 0.0)) / zoom;
                         float aa = max(0.45 / zoom, 0.85 * texel_world);
                         float a = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
                         if (a > 0.002) {
-                            if (n0 == n1) {
-                                vec3 c = mix(nation_color(n0), vec3(0.12, 0.09, 0.06), 0.60);
+                            vec3 c0 = f0 > 0.0 ? faction_color(int(f0)) : nation_color(n0);
+                            vec3 c1 = f1 > 0.0 ? faction_color(int(f1)) : nation_color(n1);
+                            if (same) {
+                                vec3 c = mix(c0, vec3(0.12, 0.09, 0.06), 0.60);
                                 outc = vec4(c, internal_alpha * a);
                             } else {
-                                vec3 c = sel ? nation_color(selected_nation)
-                                             : mix(nation_color(n0), nation_color(n1), 0.5);
+                                vec3 c = sel ? nation_color(selected_nation) : mix(c0, c1, 0.5);
                                 c = mix(c, vec3(0.23, 0.18, 0.13), sel ? 0.35 : 0.55);
                                 outc = vec4(c, a);
                             }
@@ -213,7 +239,8 @@ public partial class MapView : Control
 
     private readonly List<(CityGeo City, Label Label, int Index)> _labels = new();
     private readonly List<(CityGeo City, Label Label, int Index)> _yiLabels = new();
-    private readonly List<(NationSpot Spot, Label Label)> _nationLabels = new();
+    private readonly List<(Vector2 Center, string Name, float Area, Label Label)> _nationLabels = new();
+    private bool _factionMode;
     private bool _showNationNames = true;
     private bool[] _cityShown = System.Array.Empty<bool>();
     private readonly List<(RiverLabel River, Label Label)> _riverNameLabels = new();
@@ -336,6 +363,8 @@ public partial class MapView : Control
         _fillMat.SetShaderParameter("owners", ownersTexture);
         _paletteTexture = _data.LoadPaletteTexture();
         _fillMat.SetShaderParameter("palette", _paletteTexture);
+        _fillMat.SetShaderParameter("faction_owners", _data.LoadFactionOwnersTexture());
+        _fillMat.SetShaderParameter("faction_palette", _data.LoadFactionPaletteTexture());
         _fillMat.SetShaderParameter("parcel_palette", LoadParcelPalette());
         _fillMat.SetShaderParameter("map_size", new Vector2(parcelTexture.GetWidth(), parcelTexture.GetHeight()));
         _fillMat.SetShaderParameter("texel_world", _data.Meta.TexelWorld);
@@ -384,6 +413,8 @@ public partial class MapView : Control
         _borderMat.SetShaderParameter("parcel_dist", distTexture);
         _borderMat.SetShaderParameter("owners", ownersTexture);
         _borderMat.SetShaderParameter("palette", _paletteTexture);
+        _borderMat.SetShaderParameter("faction_owners", _data.LoadFactionOwnersTexture());
+        _borderMat.SetShaderParameter("faction_palette", _data.LoadFactionPaletteTexture());
         _borderMat.SetShaderParameter("canvas_size", _data.Meta.Canvas);
         _borderMat.SetShaderParameter("texel_world", _data.Meta.TexelWorld);
         _borderMat.SetShaderParameter("width_px", 2.8f);
@@ -638,14 +669,51 @@ public partial class MapView : Control
                 _lakeNameLabels.Add((lake, MakeLabel(lake.Name, 13, LakeNameColor)));
 
         // 国名：隶书大字，字号按领土面积开方缩放（大国名大、小国名小）
-        var lishu = GameTheme.LoadLishu();
-        var maxArea = 1f;
-        foreach (var s in _data.NationSpots) maxArea = Mathf.Max(maxArea, s.Area);
-        foreach (var spot in _data.NationSpots)
+        BuildModeLabels();
+    }
+
+    /// <summary>国家层 / 势力层：切换填充与边界的取色来源，并重建地名。</summary>
+    public void SetFactionMode(bool on)
+    {
+        if (_factionMode == on) return;
+        _factionMode = on;
+        foreach (var m in new[] { _fillMat, _borderMat })
         {
-            var k = Mathf.Sqrt(Mathf.Max(spot.Area, 1f) / maxArea);
-            var size = Mathf.RoundToInt(Mathf.Lerp(15f, 46f, k));
-            _nationLabels.Add((spot, MakeLabel(spot.Name, size, NationNameColor, lishu)));
+            if (m == null) continue;
+            m.SetShaderParameter("faction_mode", on);
+        }
+        BuildModeLabels();
+        UpdateLabels();
+        QueueRedraw();
+    }
+
+    private void BuildModeLabels()
+    {
+        foreach (var (_, _, _, label) in _nationLabels) label.QueueFree();
+        _nationLabels.Clear();
+        var lishu = GameTheme.LoadLishu();
+        if (_factionMode)
+        {
+            var maxA = 1f;
+            foreach (var f in _data.Factions) maxA = Mathf.Max(maxA, f.Area);
+            foreach (var f in _data.Factions)
+            {
+                if (f.Center == Vector2.Zero) continue;
+                var k = Mathf.Sqrt(Mathf.Max(f.Area, 1f) / maxA);
+                var size = Mathf.RoundToInt(Mathf.Lerp(13f, 34f, k));
+                _nationLabels.Add((f.Center, f.Name, f.Area, MakeLabel(f.Name, size, NationNameColor, lishu)));
+            }
+        }
+        else
+        {
+            var maxA = 1f;
+            foreach (var s2 in _data.NationSpots) maxA = Mathf.Max(maxA, s2.Area);
+            foreach (var s2 in _data.NationSpots)
+            {
+                var k = Mathf.Sqrt(Mathf.Max(s2.Area, 1f) / maxA);
+                var size = Mathf.RoundToInt(Mathf.Lerp(15f, 46f, k));
+                _nationLabels.Add((s2.Center, s2.Name, s2.Area, MakeLabel(s2.Name, size, NationNameColor, lishu)));
+            }
         }
     }
 
@@ -673,9 +741,9 @@ public partial class MapView : Control
         // 缩放分级：z≈0.10 全显；到 0.55 开始淡出，1.0 完全让位给城邑名。
         // 小国挨在一起时会重叠，按面积从大到小放，放不下就上下左右挪。
         var nationAlpha = 1f - Mathf.SmoothStep(0.55f, 1.0f, _zoom);
-        foreach (var (spot, label) in _nationLabels.OrderByDescending(x => x.Spot.Area))
+        foreach (var (center, _, area, label) in _nationLabels.OrderByDescending(x => x.Area))
         {
-            var screen = WorldToScreen(spot.Center);
+            var screen = WorldToScreen(center);
             var visible = _showNationNames && nationAlpha > 0.03f && view.HasPoint(screen);
             if (visible)
             {
@@ -1091,6 +1159,7 @@ public partial class MapView : Control
         rv.AddChild(Toggle("城邑点", true, v => { _cities.Visible = v; }));
         rv.AddChild(Toggle("地名", true, v => { _showNames = v; UpdateLabels(); }));
         rv.AddChild(Toggle("国名", true, v => { _showNationNames = v; UpdateLabels(); }));
+        rv.AddChild(Toggle("势力模式", false, v => SetFactionMode(v)));
         rv.AddChild(Toggle("内部地块线", true, v => SetInternalAlpha(v ? 0.22f : 0.0f)));
         rv.AddChild(Toggle("山地", true, v => { _showMountains = v; ApplyTransform(); }));
         rv.AddChild(Toggle("一地一色", false, SetDebugParcels));

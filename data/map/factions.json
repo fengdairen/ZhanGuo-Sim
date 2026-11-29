@@ -6,6 +6,54 @@
    "name": "田氏",
    "nation": "qi",
    "tribute": 0.3
+  },
+  {
+   "id": "f00249r",
+   "name": "莒都大夫",
+   "nation": "qi",
+   "tribute": 0.3
+  },
+  {
+   "id": "f003kj1",
+   "name": "鲍氏",
+   "nation": "qi",
+   "tribute": 0.3
+  },
+  {
+   "id": "f0041e2",
+   "name": "高唐大夫",
+   "nation": "qi",
+   "tribute": 0.3
+  },
+  {
+   "id": "f005sc1",
+   "name": "单父大夫",
+   "nation": "qi",
+   "tribute": 0.3
+  },
+  {
+   "id": "f006lbs",
+   "name": "平陆大夫",
+   "nation": "qi",
+   "tribute": 0.3
+  },
+  {
+   "id": "f007aqv",
+   "name": "叔孙氏",
+   "nation": "qi",
+   "tribute": 0.3
+  },
+  {
+   "id": "f008g7e",
+   "name": "阿邑大夫",
+   "nation": "qi",
+   "tribute": 0.3
+  },
+  {
+   "id": "f009kly",
+   "name": "河间大夫",
+   "nation": "qi",
+   "tribute": 0.3
   }
  ]
 }

@@ -195,18 +195,18 @@ public partial class MapView : Control
                         bool same = faction_mode ? (f0 == f1) : (n0 == n1);
                         bool sel = (n0 == selected_nation) || (n1 == selected_nation);
                         float halfw = ((same ? internal_width_px : width_px) * 0.5 + (sel ? 0.7 : 0.0)) / zoom;
-                        float aa = max(0.45 / zoom, 0.85 * texel_world);
+                        float aa = max(1.1 / zoom, 0.55 * texel_world);
                         float a = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
                         if (a > 0.002) {
                             vec3 c0 = f0 > 0.0 ? faction_color(int(f0)) : nation_color(n0);
                             vec3 c1 = f1 > 0.0 ? faction_color(int(f1)) : nation_color(n1);
                             if (same) {
-                                vec3 c = mix(c0, vec3(0.12, 0.09, 0.06), 0.60);
-                                outc = vec4(c, internal_alpha * a);
+                                vec3 c = mix(c0, vec3(0.26, 0.21, 0.16), 0.22);
+                                outc = vec4(c, internal_alpha * 0.70 * a);
                             } else {
                                 vec3 c = sel ? nation_color(selected_nation) : mix(c0, c1, 0.5);
-                                c = mix(c, vec3(0.23, 0.18, 0.13), sel ? 0.35 : 0.55);
-                                outc = vec4(c, a);
+                                c = mix(c, vec3(0.28, 0.23, 0.18), sel ? 0.22 : 0.30);
+                                outc = vec4(c, 0.88 * a);
                             }
                         }
                     }
@@ -432,7 +432,8 @@ public partial class MapView : Control
             Scale = _data.Meta.Canvas,
         };
         _vectors.AddChild(_borders);
-        _vectors.MoveChild(_borders, Mathf.Max(0, _vectors.GetChildCount() - 2));   // 河流之后、海岸之前
+        // 边界放在水系之下：河湖压在界线上，不会出现"界线把河盖没"
+        _vectors.MoveChild(_borders, 0);
 
         // 放大用的矢量地块边界（在 shader 边界之上，避免位图阶梯）
         _parcelLines = new MapParcelVectorLayer { Data = _data };
@@ -619,7 +620,7 @@ public partial class MapView : Control
             _parcelLines.Visible = _showInternal && vectorLines;
         }
         _borderMat.SetShaderParameter("internal_width_px", Mathf.Lerp(0.8f, 1.6f, lod));
-        _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride : Mathf.Lerp(2.4f, 3.0f, lod));
+        _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride : Mathf.Lerp(2.0f, 2.6f, lod));
 
         if (_mountains != null)
         {

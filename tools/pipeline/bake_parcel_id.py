@@ -46,6 +46,27 @@ VIS_W = 4550
 EXTENT_MAX = 4096
 
 
+LAKE_ID_BASE = 1500          # 湖泊占用 1500 起的号段（<2048，调色板能容纳）
+LAKE_PATH = REPO / "data/map/vector/lakes_drawn.json"
+
+
+def load_lakes():
+    """湖泊多边形：用户画地块时不管湖，这里把湖当成"不可画"的地块盖上去。"""
+    if not LAKE_PATH.exists():
+        return []
+    raw = json.loads(LAKE_PATH.read_text(encoding="utf-8"))
+    out = []
+    for i, item in enumerate(raw):
+        ring = (item.get("ring") or item.get("pts")) if isinstance(item, dict) else item
+        if not ring or len(ring) < 3:
+            continue
+        if ring and isinstance(ring[0], (int, float)):      # 扁平 [x0,y0,x1,y1,...]
+            ring = list(zip(ring[0::2], ring[1::2]))
+        out.append({"id": LAKE_ID_BASE + i, "name": item.get("name", "湖") if isinstance(item, dict) else "湖",
+                    "ring": ring})
+    return out
+
+
 def load_claims() -> tuple[list[dict], tuple[int, int]]:
     d = json.loads(BORDERS.read_text(encoding="utf-8"))
     claims = [c for c in d.get("claims") or [] if c.get("ring")]
@@ -341,8 +362,16 @@ def main() -> int:
     OUT_ASSETS.mkdir(parents=True, exist_ok=True)
     OUT_VISUAL.mkdir(parents=True, exist_ok=True)
 
-    # 1) ID 图（RG8）
+    # 1) ID 图（RG8）——先地块，再把湖泊盖上去
     img = draw_parcels(claims, id_size, canvas, colorize=False)
+    lakes = load_lakes()
+    if lakes:
+        s_id = id_size[0] / canvas[0]
+        dr = ImageDraw.Draw(img)
+        for lk in lakes:
+            pts = [(round(x * s_id), round(y * s_id)) for x, y in lk["ring"]]
+            dr.polygon(pts, fill=(lk["id"] & 0xFF, lk["id"] >> 8))
+        print(f"lakes baked {len(lakes)} (id {LAKE_ID_BASE}..)")
     raw = _png_bytes(img)
     (OUT_ASSETS / "parcel_id_8192.png.bin").write_bytes(raw)
     print(f"parcel_id {id_size[0]}x{id_size[1]}  png={len(raw)/1e6:.2f} MB  {time.time()-t0:.1f}s")

@@ -27,13 +27,17 @@ public static class Browser
         {
             if (TryProtocol(EdgeProtocol + url, "已运行的 Edge", log)) return true;
             if (TryHandoffSpawn(EdgePath(), url, log)) return true;
+            log("  Edge 在跑，但交接没成功；请 Ctrl+V 粘贴剪贴板里的网址");
+            return false;
         }
         else if (IsRunning("chrome"))
         {
             if (TryProtocol(ChromeProtocol + url, "已运行的 Chrome", log)) return true;
+            log("  Chrome 在跑，但交接没成功；请 Ctrl+V 粘贴剪贴板里的网址");
+            return false;
         }
 
-        log("  没有可交接的浏览器：网址已复制到剪贴板，请在 Edge 地址栏 Ctrl+V");
+        log("  没有运行中的浏览器：网址已复制到剪贴板，请打开 Edge 后 Ctrl+V");
         return false;
     }
 

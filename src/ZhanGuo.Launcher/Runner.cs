@@ -97,23 +97,22 @@ public static class Runner
     private static int LaunchGodotWithAppData(Step step, Action<string> log)
     {
         var repo = Repo.Locate();
-        var cmdPath = Path.Combine(repo, ".cache", "run_godot.cmd");
-        Directory.CreateDirectory(Path.GetDirectoryName(cmdPath)!);
-        var sb = new StringBuilder();
-        sb.AppendLine("@echo off");
-        sb.AppendLine($"set \"APPDATA={GodotAppData()}\"");
-        sb.Append('"').Append(step.Target).Append('"');
-        foreach (var a in step.Args ?? Array.Empty<string>()) sb.Append(' ').Append('"').Append(a).Append('"');
-        sb.AppendLine();
-        File.WriteAllText(cmdPath, sb.ToString(), new ASCIIEncoding());
+        // 不要写临时 .cmd：批处理只认 OEM 代码页，中文路径会被写坏成 ???
+        // （上一版就是这么把 Godot 启动搞崩的）。改成 unicode 参数交给 cmd /c start，
+        // APPDATA 通过 ProcessStartInfo.Environment 传给 cmd，再由 start 继承。
+        var args = string.Join(" ", (step.Args ?? Array.Empty<string>()).Select(a => $"\"{a}\""));
         try
         {
-            Process.Start(new ProcessStartInfo
+            var psi = new ProcessStartInfo
             {
-                FileName = cmdPath,
-                UseShellExecute = true,
+                FileName = "cmd.exe",
+                UseShellExecute = false,
+                CreateNoWindow = true,
                 WorkingDirectory = repo,
-            });
+                Arguments = $"/c start \"Godot\" /D \"{repo}\" \"{step.Target}\" {args}",
+            };
+            psi.Environment["APPDATA"] = GodotAppData();
+            Process.Start(psi);
             log("  已另起窗口（APPDATA → .cache\\appdata）");
             return 0;
         }

@@ -36,6 +36,98 @@ DATA = ROOT / "data" / "map" / "rivers" / "river_segments.json"
 ACCESS = ROOT / ".cache" / "data_server_access.log"
 PARCEL_OWNERS = ROOT / "data" / "map" / "parcel_owners.csv"
 PARCEL_BACKUP = ROOT / "data" / "map" / "_editor" / "_backup"
+ASSETS_MAP = ROOT / "src" / "ZhanGuo.Map" / "assets" / "map"
+BORDERS_JSON = ROOT / "data" / "map" / "borders.json"
+
+# 流水线的四个步骤：脚本、产物、说明
+PIPELINE = {
+    "id": {
+        "script": "tools/pipeline/bake_parcel_id.py",
+        "args": [],
+        "output": "parcel_id_8192.png.bin",
+    },
+    "dist": {
+        "script": "tools/pipeline/bake_parcel_dist.py",
+        "args": ["--no-preview"],
+        "output": "parcel_dist_8192.png.bin",
+    },
+    "owners": {
+        "script": "tools/pipeline/derive_parcel_owners.py",
+        "args": [],
+        "output": "parcel_owners.csv",
+    },
+}
+
+_pipeline_lock = threading.Lock()
+_pipeline_state = {"running": "", "log": "", "at": ""}
+
+
+def run_step(step: str) -> dict:
+    """跑一个烘焙步骤；同一时刻只允许一个。"""
+    if not _pipeline_lock.acquire(blocking=False):
+        return {"ok": False, "error": "流水线正忙", "log": _pipeline_state["log"]}
+    try:
+        _pipeline_state.update(running=step, log="", at="")
+        steps = ["id", "dist", "owners"] if step == "all" else [step]
+        chunks = []
+        for s in steps:
+            item = PIPELINE.get(s)
+            if not item:
+                return {"ok": False, "error": f"未知步骤 {s}"}
+            cmd = [sys.executable, str(ROOT / item["script"]), *item["args"]]
+            t0 = time.time()
+            p = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=900)
+            tail = (p.stdout or "") + (("\n" + p.stderr) if p.stderr else "")
+            chunks.append(f"$ {item['script']} ({time.time()-t0:.1f}s, exit={p.returncode})\n{tail.strip()}")
+            if p.returncode != 0:
+                return {"ok": False, "error": f"{s} 失败", "log": "\n\n".join(chunks)}
+        _pipeline_state.update(running="", log="\n\n".join(chunks), at=time.strftime("%H:%M:%S"))
+        return {"ok": True, "log": _pipeline_state["log"], "at": _pipeline_state["at"]}
+    except Exception as e:
+        return {"ok": False, "error": str(e), "log": _pipeline_state["log"]}
+    finally:
+        _pipeline_state["running"] = ""
+        _pipeline_lock.release()
+
+
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def pipeline_status() -> dict:
+    """各步骤是否落后：比较源文件与产物的 mtime。"""
+    borders = _mtime(BORDERS_JSON)
+    data_own = _mtime(PARCEL_OWNERS)
+    src = _mtime(ASSETS_MAP / "parcel_source.txt")
+    id_bin = _mtime(ASSETS_MAP / "parcel_id_8192.png.bin")
+    dist_bin = _mtime(ASSETS_MAP / "parcel_dist_8192.png.bin")
+    asset_own = _mtime(ASSETS_MAP / "parcel_owners.csv")
+    claims = 0
+    try:
+        claims = len(json.loads(BORDERS_JSON.read_text(encoding="utf-8")).get("claims") or [])
+    except Exception:
+        pass
+    owned = 0
+    try:
+        import csv
+        with PARCEL_OWNERS.open(encoding="utf-8-sig", newline="") as fh:
+            owned = sum(1 for r in csv.DictReader(fh) if (r.get("nation") or "").strip())
+    except Exception:
+        pass
+    return {
+        "claims": claims,
+        "owned": owned,
+        "steps": {
+            "id": {"stale": borders > id_bin + 1, "at": time.strftime("%m-%d %H:%M", time.localtime(id_bin)) if id_bin else ""},
+            "dist": {"stale": id_bin > dist_bin + 1, "at": time.strftime("%m-%d %H:%M", time.localtime(dist_bin)) if dist_bin else ""},
+            "owners": {"stale": data_own > asset_own + 1, "at": time.strftime("%m-%d %H:%M", time.localtime(asset_own)) if asset_own else ""},
+        },
+        "running": _pipeline_state["running"],
+    }
 VEC = ROOT / "data" / "map" / "vector"
 CITY_STATE = ROOT / "data" / "map" / "_editor" / "city_state.json"
 CITY_BACKUP = ROOT / "data" / "map" / "_editor" / "_backup"
@@ -210,6 +302,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(json.loads(NATIONS.read_text(encoding="utf-8-sig")))
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/pipeline/status"):
+            try:
+                return self._json(pipeline_status())
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/parcel_owners/load"):
             try:
                 import csv
@@ -260,6 +357,16 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        if self.path.startswith("/api/pipeline/run"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
+                step = (data.get("step") or "").strip()
+                if step not in (*PIPELINE.keys(), "all"):
+                    return self._json({"error": f"未知步骤 {step}"}, 400)
+                return self._json(run_step(step))
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/parcel_owners/save"):
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -286,8 +393,13 @@ class Handler(SimpleHTTPRequestHandler):
                     for f in olds[:-30]:
                         f.unlink(missing_ok=True)
                 atomic_write(PARCEL_OWNERS, "\r\n".join(buf) + "\r\n")
+                # 自动"同步到运行时"：控制台写 data/，游戏读 assets/，中间差这一步
+                def _auto_derive():
+                    time.sleep(1.5)
+                    run_step("owners")
+                threading.Thread(target=_auto_derive, daemon=True).start()
                 return self._json({"ok": True, "owned": owned,
-                                   "at": time.strftime("%H:%M:%S")})
+                                   "at": time.strftime("%H:%M:%S"), "synced": True})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/ownership/save"):

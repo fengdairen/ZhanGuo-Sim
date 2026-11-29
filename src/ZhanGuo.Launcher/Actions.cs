@@ -126,6 +126,8 @@ public static class Actions
             new(GroupBake, "打开门禁报告目录", "v1122/03-门禁/reports", new[] { new Step(StepMode.OpenFolder, Path.Combine(repo, "v1122/03-门禁/reports")) }),
 
             // ---------------- 编辑器（网页，保留） ----------------
+            new(GroupEditors, "地图工序看板", "横着的一条流水线：画地块 → 分配 → 烘焙 → 距离场 → 同步 → 启动，哪格落后点哪格。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/pipeline.html") }),
             new(GroupEditors, "边界 / 地块编辑器", "画地块的地方（当前主战场）；生成地块后会弹窗用城内城邑命名。",
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/border_editor.html") }),
             new(GroupEditors, "地块归属控制台", "选国家 → 左键单击/滑动分配，右键单击取消，右键/中键拖动平移。",

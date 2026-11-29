@@ -274,6 +274,8 @@ public partial class MapView : Control
         _world = new Node2D();
         AddChild(_world);
 
+        // 不设 ZIndex：靠子节点顺序（bg → _world[frame 最先]）保证装裱在所有内容之下。
+        // 设成 -10 会连 bg 都盖不住，纸面直接消失（2026-11-29 踩过）。
         _frame = new MapFrameLayer { Canvas = _data.Meta.Canvas, Zoom = 1 };
         _world.AddChild(_frame);
 

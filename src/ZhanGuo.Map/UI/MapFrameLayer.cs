@@ -4,13 +4,19 @@ namespace ZhanGuo.Map.UI;
 
 /// <summary>
 /// 装裱层：外投影 + 绫边 + 双线框 + 纸面 + 径向做旧。对齐 dist/舆图.html drawCore 的装裱段。
-/// 全部世界坐标绘制，线宽除以 zoom 保持屏幕恒定；画在 ZIndex -10（所有地图内容之下）。
-/// 径向做旧用扇形三角网：中心亮、纸边暗，扇形半径精确投影到纸边，不需要裁剪。
+/// 全部世界坐标绘制，线宽除以 zoom 保持屏幕恒定；作为 _world 的第一个子节点，画在所有地图内容之下。
+/// 径向做旧用显式三角网（ArrayMesh）：中心亮、纸边暗，扇形半径精确投影到纸边，不需要裁剪。
 /// </summary>
 public partial class MapFrameLayer : Node2D
 {
     public Vector2 Canvas = new(1, 1);
     public float Zoom = 1;
+
+    // 做旧用显式三角网格（一次建好，1 次 draw call）。
+    // 不用 DrawPolygon：37 个顶点的多边形交给引擎耳切，某些驱动/版本会切出跨全图的大三角形
+    // （2026-11-29 用户截图：左上半个纸面变成纯 LandBase+做旧色，边缘是一条对角直线）。
+    private ArrayMesh? _vignette;
+    private Vector2 _vignetteFor = new(-1, -1);
 
     private const float Mat = 220f;                                 // 绫边宽（世界像素，同网页 MAT）
     private static readonly Color ShadowInk = new(0.07f, 0.04f, 0.016f);
@@ -57,6 +63,15 @@ public partial class MapFrameLayer : Node2D
     /// 否则 32 边形内切会在四角留下没做过旧处理的亮三角。</summary>
     private void DrawVignette()
     {
+        EnsureVignette();
+        if (_vignette != null && _vignette.GetSurfaceCount() > 0) DrawMesh(_vignette, null);
+    }
+
+    /// <summary>中心 + 纸边一圈（含四角）→ 显式扇形三角形列表。只在 Canvas 变化时重建。</summary>
+    private void EnsureVignette()
+    {
+        if (_vignette != null && _vignetteFor == Canvas) return;
+
         var center = new Vector2(Canvas.X * 0.5f, Canvas.Y * 0.5f);
         const int segments = 32;
         var entries = new List<(float Angle, Vector2 Point)>(segments + 4);
@@ -69,9 +84,7 @@ public partial class MapFrameLayer : Node2D
             var t = Mathf.Min(Mathf.Min(tx, ty), float.MaxValue - 1);
             entries.Add((a, center + d * Mathf.Max(t, 1f)));
         }
-        // 四个角必须显式给：内切多边形会把角切掉。
-        // 角度必须归一到 [0, Tau)：扇形点落在 [0,2π)，Atan2 落在 (-π,π]，
-        // 直接排序会把左上/右上两个负角排到环首，多边形自交（41 号 §2.4 的坑）。
+        // 四个角必须显式给（内切多边形会把角切掉）；角度归一到 [0,Tau)，否则负角会被排到环首导致自交。
         foreach (var corner in new[]
                  {
                      Vector2.Zero, new Vector2(Canvas.X, 0),
@@ -84,15 +97,27 @@ public partial class MapFrameLayer : Node2D
         }
         entries.Sort((p, q) => p.Angle.CompareTo(q.Angle));
 
-        var pts = new Vector2[entries.Count + 1];
-        var cols = new Color[entries.Count + 1];
-        pts[0] = center;
-        cols[0] = PaperInner;
+        var verts = new Vector3[entries.Count * 3];
+        var cols = new Color[entries.Count * 3];
         for (var i = 0; i < entries.Count; i++)
         {
-            pts[i + 1] = entries[i].Point;
-            cols[i + 1] = PaperOuter;
+            var p0 = entries[i].Point;
+            var p1 = entries[(i + 1) % entries.Count].Point;
+            verts[i * 3] = new Vector3(center.X, center.Y, 0);
+            verts[i * 3 + 1] = new Vector3(p0.X, p0.Y, 0);
+            verts[i * 3 + 2] = new Vector3(p1.X, p1.Y, 0);
+            cols[i * 3] = PaperInner;
+            cols[i * 3 + 1] = PaperOuter;
+            cols[i * 3 + 2] = PaperOuter;
         }
-        DrawPolygon(pts, cols);
+
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = verts;
+        arrays[(int)Mesh.ArrayType.Color] = cols;
+        var mesh = new ArrayMesh();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        _vignette = mesh;
+        _vignetteFor = Canvas;
     }
 }

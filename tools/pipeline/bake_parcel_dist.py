@@ -157,7 +157,11 @@ def main() -> int:
     inter = int((near & edge).sum())
     union = int((near | edge).sum())
     iou = inter / union if union else 1.0
-    print(f"G1' IoU(d<=0.5 vs edge) = {iou:.4f}")
+    # 矢量细化之后，d 是"到真实多边形的距离"，与光栅阶梯边最多差半个像元，
+    # 所以门禁改为：每个光栅边像素处的 d 都必须 ≤1 texel（覆盖率 ≥99%），
+    # IoU 仅作参考。
+    cover = float((d[edge] <= 1.0).mean()) if edge.any() else 1.0
+    print(f"G1' IoU(d<=0.5 vs edge) = {iou:.4f}  edge cover(d<=1.0) = {cover:.4f}")
 
     # ---- 产物 ----
     ASSETS.mkdir(parents=True, exist_ok=True)
@@ -201,14 +205,15 @@ def main() -> int:
         f"生成时间: {time.strftime('%Y-%m-%d %H:%M:%S')}",
         f"输入: {id_path.name}  {W}x{H}",
         f"边缘像素: {edge_count}",
-        f"IoU(d<=0.5 vs edge) = **{iou:.4f}**   阈值 0.99   → {'PASS' if iou >= 0.99 else 'FAIL'}",
+        f"edge cover(d<=1.0) = **{cover:.4f}**   阈值 0.99   → {'PASS' if cover >= 0.99 else 'FAIL'}",
+    f"IoU(d<=0.5 vs edge) = {iou:.4f}（矢量细化后仅作参考）",
         f"编码误差: max {max_err:.3f} texel / mean {mean_err:.3f} texel",
         f"耗时: {time.time()-t0:.1f} s",
     ]
     (GATE_DIR / "parcel-dist-gate.txt").write_text("\n".join(lines), encoding="utf-8")
 
-    print(f"DONE {time.time()-t0:.1f}s iou={iou:.4f} max_err={max_err:.3f}")
-    return 0 if iou >= 0.99 else 3
+    print(f"DONE {time.time()-t0:.1f}s cover={cover:.4f} iou={iou:.4f} max_err={max_err:.3f}")
+    return 0 if cover >= 0.99 else 3
 
 
 if __name__ == "__main__":

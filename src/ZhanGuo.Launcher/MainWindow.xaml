@@ -67,7 +67,7 @@
                                Foreground="{StaticResource Ink}" VerticalAlignment="Center" />
                     <TextBlock Text="哪一格标「落后」就先跑哪一格" FontSize="12" Foreground="{StaticResource Muted}"
                                Margin="180,3,0,0" VerticalAlignment="Center" />
-                    <Button x:Name="BoardRunAllBtn" Content="全部跑一遍（3 → 4 → 5）"
+                    <Button x:Name="BoardRunAllBtn" Content="全部跑一遍（ID → 距离场 → 归属 → 边界）"
                             HorizontalAlignment="Right" Padding="12,4" FontSize="12"
                             Background="{StaticResource Accent}" Foreground="White"
                             BorderBrush="{StaticResource Accent}" />

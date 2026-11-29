@@ -5,54 +5,82 @@
    "id": "f001hq7",
    "name": "田氏",
    "nation": "qi",
-   "tribute": 0.3
+   "tribute": 0.3,
+   "color": "#e1ed26"
   },
   {
    "id": "f00249r",
    "name": "莒都大夫",
    "nation": "qi",
-   "tribute": 0.3
+   "tribute": 0.3,
+   "color": "#2a4b06"
   },
   {
    "id": "f003kj1",
    "name": "鲍氏",
    "nation": "qi",
-   "tribute": 0.3
+   "tribute": 0.3,
+   "color": "#39ed26"
   },
   {
    "id": "f0041e2",
    "name": "高唐大夫",
    "nation": "qi",
-   "tribute": 0.3
+   "tribute": 0.3,
+   "color": "#064b1d"
   },
   {
    "id": "f005sc1",
    "name": "单父大夫",
    "nation": "qi",
-   "tribute": 0.3
+   "tribute": 0.3,
+   "color": "#26edba"
   },
   {
    "id": "f006lbs",
    "name": "平陆大夫",
    "nation": "qi",
-   "tribute": 0.3
+   "tribute": 0.3,
+   "color": "#06404b"
   },
   {
    "id": "f007aqv",
    "name": "叔孙氏",
    "nation": "qi",
-   "tribute": 0.3
+   "tribute": 0.3,
+   "color": "#2679ed"
   },
   {
    "id": "f008g7e",
    "name": "阿邑大夫",
    "nation": "qi",
-   "tribute": 0.3
+   "tribute": 0.3,
+   "color": "#06064b"
   },
   {
    "id": "f009kly",
    "name": "河间大夫",
    "nation": "qi",
+   "tribute": 0.3,
+   "color": "#7a26ed"
+  },
+  {
+   "id": "f010jes",
+   "name": "戴族皇氏",
+   "nation": "song",
+   "tribute": 0.3,
+   "color": "#ecbdfa"
+  },
+  {
+   "id": "f011t16",
+   "name": "戴族乐氏",
+   "nation": "song",
+   "tribute": 0.3
+  },
+  {
+   "id": "f012szt",
+   "name": "文族灵氏",
+   "nation": "song",
    "tribute": 0.3
   }
  ]

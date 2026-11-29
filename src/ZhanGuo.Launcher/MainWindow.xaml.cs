@@ -308,7 +308,7 @@ public partial class MainWindow : Window
                 RefreshBoard();
                 break;
             case "dist":
-                await RunAsync(FindAction("只重建距离场 + 拾取图"), null);
+                await RunAsync(FindAction("只重建距离场（含 G1' 门禁）"), null);
                 RefreshBoard();
                 break;
             case "owners":
@@ -323,16 +323,20 @@ public partial class MainWindow : Window
 
     private async Task RunAllSteps()
     {
-        foreach (var name in new[] { "只重建 ID 图 + 一地一色", "只重建距离场 + 拾取图",
-                                     "重建边界掩码", "同步归属到运行时（控制台 → 游戏）" })
+        // 顺序不能错：边界掩码要读 derive 写出的 assets 归属表/国色，
+        // 所以必须是 ID → 距离场 → 归属 → 边界（之前边界排在归属前面，跑完还是旧颜色/旧分级）
+        foreach (var name in new[] { "只重建 ID 图 + 一地一色", "只重建距离场（含 G1' 门禁）",
+                                     "同步归属到运行时（控制台 → 游戏）", "重建边界掩码" })
         {
             await RunAsync(FindAction(name), null);
             RefreshBoard();
         }
+        Log("资产已全部更新：Godot 需要重启才会读到新贴图");
     }
 
     private static LauncherAction FindAction(string name) =>
-        Actions.All.FirstOrDefault(a => a.Name == name) ?? Actions.All[0];
+        Actions.All.FirstOrDefault(a => a.Name == name)
+        ?? throw new InvalidOperationException($"找不到动作「{name}」（改名了？）");
 
     private void OnElevateRestart(object sender, RoutedEventArgs e)
     {

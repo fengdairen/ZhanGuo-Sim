@@ -57,6 +57,18 @@ public static class Runner
 
     private static string Short(string path) => Path.GetFileName(path) is { Length: > 0 } n ? n : path;
 
+    private static bool IsGodot(string exe) =>
+        Path.GetFileName(exe).StartsWith("Godot", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Godot 的 user:// 落在 %APPDATA%；沙箱里那个目录不可写，会刷一串
+    /// "Could not create directory: user://logs / shader cache" 错误。统一重定向到工作区。</summary>
+    private static string GodotAppData()
+    {
+        var dir = Path.Combine(Repo.Locate(), ".cache", "appdata");
+        try { Directory.CreateDirectory(dir); } catch { }
+        return dir;
+    }
+
     private static ProcessStartInfo BaseInfo(string target, IEnumerable<string>? args, bool capture)
     {
         var psi = new ProcessStartInfo
@@ -74,9 +86,42 @@ public static class Runner
             psi.StandardErrorEncoding = Encoding.UTF8;
             psi.Environment["PYTHONIOENCODING"] = "utf-8";
             psi.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
+            if (IsGodot(target)) psi.Environment["APPDATA"] = GodotAppData();
         }
         foreach (var a in args ?? Array.Empty<string>()) psi.ArgumentList.Add(a);
         return psi;
+    }
+
+    /// <summary>Godot 走独立控制台时没法直接设环境变量（UseShellExecute=true 会忽略 Environment），
+    /// 所以生成一个 ASCII 的 .cmd 代理：先设 APPDATA 再启动，窗口里仍看得到引擎输出。</summary>
+    private static int LaunchGodotWithAppData(Step step, Action<string> log)
+    {
+        var repo = Repo.Locate();
+        var cmdPath = Path.Combine(repo, ".cache", "run_godot.cmd");
+        Directory.CreateDirectory(Path.GetDirectoryName(cmdPath)!);
+        var sb = new StringBuilder();
+        sb.AppendLine("@echo off");
+        sb.AppendLine($"set \"APPDATA={GodotAppData()}\"");
+        sb.Append('"').Append(step.Target).Append('"');
+        foreach (var a in step.Args ?? Array.Empty<string>()) sb.Append(' ').Append('"').Append(a).Append('"');
+        sb.AppendLine();
+        File.WriteAllText(cmdPath, sb.ToString(), new ASCIIEncoding());
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = cmdPath,
+                UseShellExecute = true,
+                WorkingDirectory = repo,
+            });
+            log("  已另起窗口（APPDATA → .cache\\appdata）");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            log($"✗ {ex.Message}");
+            return -1;
+        }
     }
 
     private static async Task<int> CaptureAsync(Step step, Action<string> log)
@@ -99,6 +144,7 @@ public static class Runner
 
     private static int Detach(Step step, Action<string> log)
     {
+        if (IsGodot(step.Target)) return LaunchGodotWithAppData(step, log);
         var psi = BaseInfo(step.Target, step.Args, capture: false);
         try
         {

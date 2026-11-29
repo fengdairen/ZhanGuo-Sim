@@ -128,6 +128,21 @@ public partial class MapView : Control
         }
         """;
 
+    private const string HatchShader = """
+        shader_type canvas_item;
+        render_mode unshaded;
+
+        // 山地斜线：掩码在烘焙期画好（粗线 + 大间隙），这里只上色
+        uniform sampler2D hatch_mask : filter_linear, repeat_disable;
+        uniform vec4 ink = vec4(0.16, 0.12, 0.08, 0.48);
+
+        void fragment() {
+            float m = texture(hatch_mask, UV).r;
+            if (m <= 0.004) discard;
+            COLOR = vec4(ink.rgb, ink.a * m);
+        }
+        """;
+
     private const string BorderShader = """
         shader_type canvas_item;
         render_mode unshaded;
@@ -159,6 +174,8 @@ public partial class MapView : Control
     private readonly Sprite2D _fill;
     private readonly ShaderMaterial _fillMat;
     private Sprite2D? _mountains;
+    private Sprite2D? _hatch;
+    private bool _showHatch = true;
     private Sprite2D? _silk;
     private bool _showMountains = true;
     private readonly MapVectorLayer _vectors;
@@ -326,7 +343,24 @@ public partial class MapView : Control
         var mountTexture = _data.LoadMountains();
         if (mountTexture != null)
         {
-            _mountains = new Sprite2D
+            var hatchTex = _data.LoadTerrainHatchTexture();
+        if (hatchTex != null)
+        {
+            var hatchMat = new ShaderMaterial { Shader = new Shader { Code = HatchShader } };
+            hatchMat.SetShaderParameter("hatch_mask", hatchTex);
+            _hatch = new Sprite2D
+            {
+                Texture = MakeWhiteTexture(),
+                Centered = false,
+                TextureFilter = CanvasItem.TextureFilterEnum.Linear,
+                Material = hatchMat,
+                Scale = _data.Meta.Canvas,
+                Visible = true,
+            };
+            _world.AddChild(_hatch);
+        }
+
+        _mountains = new Sprite2D
             {
                 Texture = mountTexture,
                 Centered = false,
@@ -1098,6 +1132,11 @@ public partial class MapView : Control
         rv.AddChild(Toggle("势力模式", false, v => SetFactionMode(v)));
         rv.AddChild(Toggle("内部地块线", true, v => SetInternalAlpha(v ? 0.22f : 0.0f)));
         rv.AddChild(Toggle("山地", true, v => { _showMountains = v; ApplyTransform(); }));
+        rv.AddChild(Toggle("山地斜线", true, v =>
+        {
+            _showHatch = v;
+            if (_hatch != null) _hatch.Visible = v;
+        }));
         rv.AddChild(Toggle("一地一色", false, SetDebugParcels));
         rv.AddChild(Ui.Sep());
         rv.AddChild(Ui.Wrap(

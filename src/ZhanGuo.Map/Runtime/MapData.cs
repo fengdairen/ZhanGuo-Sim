@@ -227,6 +227,19 @@ public sealed class MapData
         return texture;
     }
 
+    /// <summary>山地斜线掩码（R8）：EU4 风格粗斜线，只覆盖 mountain 地块。</summary>
+    public Texture2D? LoadTerrainHatchTexture()
+    {
+        var path = "res://assets/map/parcel_terrain_hatch_8192.png.bin";
+        if (!Godot.FileAccess.FileExists(path)) return null;
+        var image = DecodePng(path);
+        if (image == null) return null;
+        if (image.GetFormat() != Image.Format.R8) image.Convert(Image.Format.R8);
+        var texture = ImageTexture.CreateFromImage(image);
+        image.Dispose();
+        return texture;
+    }
+
     /// <summary>国界颜色（RGB）：两侧国色各半再压暗，4096 宽。</summary>
     public Texture2D? LoadBorderColorTexture()
     {

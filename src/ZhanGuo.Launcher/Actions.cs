@@ -113,6 +113,8 @@ public static class Actions
                 new[] { new Step(StepMode.OpenFolder, Path.Combine(repo, "src/ZhanGuo.Map/assets/map")) }),
             new(GroupBake, "只重建距离场（含 G1'）", "28 s；G1' IoU 应 = 1.0000。",
                 new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_parcel_dist.py") }) }),
+            new(GroupBake, "重建山地斜线", "只对 terrain=mountain 的地块烘 45° 粗斜线（EU4 风格），3 s。",
+                new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_terrain_hatch.py") }) }),
             new(GroupBake, "重建边界掩码", "由 borders.json + 归属画抗锯齿边界（湖内剪断）。改几何或归属后都要跑。",
                 new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_parcel_border.py") }) }),
             new(GroupBake, "同步归属到运行时（控制台 → 游戏）", "读 data/map/parcel_owners.csv，写 assets 下的运行时表；改完归属重跑一次再重启 Godot。",

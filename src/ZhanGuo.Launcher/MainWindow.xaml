@@ -50,6 +50,8 @@
                                TextWrapping="Wrap" Visibility="Collapsed" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="ElevateBtn" Content="以管理员身份重启" Visibility="Collapsed"
+                            Click="OnElevateRestart" />
                     <Button x:Name="RefreshBtn" Content="刷新状态" />
                     <Button x:Name="CancelBtn" Content="中止当前任务" IsEnabled="False" />
                 </StackPanel>

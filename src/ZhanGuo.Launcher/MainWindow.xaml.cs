@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -38,7 +39,9 @@ public partial class MainWindow : Window
             IntegrityBanner.Visibility = Visibility.Visible;
             IntegrityBanner.Text = $"⚠ 当前进程完整性：{Integrity.Describe()}"
                                    + "　浏览器交接/自动打开会失败（Godot、烘焙、编辑器服务不受影响）。"
-                                   + "要自动开浏览器，请从资源管理器双击「启动台.cmd」启动；否则用「复制网址」+ Ctrl+V。";
+                                   + "Windows 只允许“高→中”交接，所以点右上「以管理员身份重启」即可让浏览器能开；"
+                                   + "不想提权就用「复制网址」+ Ctrl+V。";
+            ElevateBtn.Visibility = Visibility.Visible;
         }
         RefreshBtn.Click += (_, _) => RefreshStatus();
         CancelBtn.Click += (_, _) =>
@@ -272,6 +275,27 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             StatusText.Text = "状态读取失败：" + ex.Message;
+        }
+    }
+
+    private void OnElevateRestart(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var exe = Environment.ProcessPath ?? typeof(MainWindow).Assembly.Location;
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = exe,
+                UseShellExecute = true,
+                Verb = "runas",
+                WorkingDirectory = _repo,
+            });
+            Log("已请求以管理员身份重启；UAC 点“是”后新窗口会以 High 完整性运行，浏览器交接可用");
+            Application.Current.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            Log("提权重启失败：" + ex.Message);
         }
     }
 

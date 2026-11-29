@@ -71,7 +71,7 @@ let claims = [], nations = [], owners = {}, sel = '', hover = null;
 let showNames = localStorage.getItem('po.showNames') === '1';
 let s = 0.12, ox = 0, oy = 0;
 let dragging = null;      // {mode:'paint'|'pan', x0,y0, moved}
-let dirty = false, saveTimer = null, lastPaint = null;
+let dirty = false, saveTimer = null, lastPaint = null, ownersFile = '';
 let off = document.createElement('canvas'), offCtx = off.getContext('2d');
 
 function toast(msg, ms){
@@ -239,6 +239,25 @@ async function save(){
     toast('已保存 ' + j.owned + ' 块 · ' + j.at);
   }catch(e){ toast('保存失败：' + e.message, 4000); }
 }
+async function reloadClaims(silent){
+  try{
+    const b = await fetch('/api/borders/load').then(r => r.json());
+    const next = (b.claims || []).filter(c => c.ring && c.ring.length > 3)
+      .sort((x, y) => (y.area || 0) - (x.area || 0));
+    for (const c of next){
+      c._bb = bbox(c.ring);
+      c._anchor = (c.seed && c.seed.length === 2) ? c.seed
+        : [(c._bb[0] + c._bb[2]) / 2, (c._bb[1] + c._bb[3]) / 2];
+    }
+    const before = claims.length;
+    claims = next;
+    $('fileLine').textContent = '地块 ' + claims.length + ' · 已归属 ' + Object.keys(owners).length
+      + ' · ' + ownersFile;
+    renderNations(); draw();
+    if (!silent && before !== claims.length) toast('地块已同步：' + before + ' → ' + claims.length);
+  }catch(e){ if (!silent) toast('同步地块失败：' + e.message, 4000); }
+}
+
 async function load(){
   try{
     const [b, n, o] = await Promise.all([
@@ -255,8 +274,9 @@ async function load(){
     }
     nations = (n.nations || []).map(x => ({ id: x.id, name: x.name, color: x.color }));
     owners = o.owners || {};
+    ownersFile = o.file || '';
     $('fileLine').textContent = '地块 ' + claims.length + ' · 已归属 ' + Object.keys(owners).length
-      + ' · ' + (o.file || '');
+      + ' · ' + ownersFile;
     sel = sel || (nations[0] && nations[0].id) || '';
     renderNations(); markDirty(); fit();
   }catch(e){ toast('载入失败：' + e.message, 5000); }
@@ -334,6 +354,10 @@ function updateHover(c){
 
 resize();
 load();
+
+// 画完新地块切回来就自动同步：没保存的修改不覆盖
+window.addEventListener('focus', () => { if (!dirty) reloadClaims(true); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !dirty) reloadClaims(true); });
 </script>
 </body>
 </html>

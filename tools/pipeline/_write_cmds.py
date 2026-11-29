@@ -40,6 +40,8 @@ dotnet build src\ZhanGuo.Launcher -c Debug --nologo -v q
 if errorlevel 1 (
   echo.
   echo BUILD FAILED - fix the errors above, then run this file again.
+  echo If the launcher window is still open, close it first.
+  echo An elevated instance cannot be killed by this script.
   pause
   exit /b 1
 )

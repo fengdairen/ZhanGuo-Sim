@@ -141,7 +141,8 @@ public partial class MapView : Control
 
         void fragment() {
             vec3 m = texture(border_mask, UV).rgb;
-            float a = m.r * internal_vis + m.g * national_vis + m.b * national_wide;
+            // 国界 = 细核心 + 宽晕边；晕边永远在，核心随缩放淡出（远看只剩晕带）
+            float a = m.r * internal_vis + m.g * national_vis + m.b * national_wide * 0.85;
             if (a <= 0.004) discard;
             COLOR = vec4(border_color, a);
         }
@@ -543,7 +544,7 @@ public partial class MapView : Control
         // 推近到 0.95x 以上改由矢量层画（shader 线跟着位图阶梯走，放大会露齿）
         _borderMat.SetShaderParameter("internal_vis", _showInternal ? innerVis : 0f);
         _borderMat.SetShaderParameter("national_vis", 1.0f);
-        _borderMat.SetShaderParameter("national_wide", 1f - Mathf.SmoothStep(0.12f, 0.45f, _zoom));
+        _borderMat.SetShaderParameter("national_wide", 1f);
         _borderMat.SetShaderParameter("internal_width_px", Mathf.Lerp(0.8f, 1.6f, lod));
         _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride : Mathf.Lerp(2.2f, 2.8f, lod));
 

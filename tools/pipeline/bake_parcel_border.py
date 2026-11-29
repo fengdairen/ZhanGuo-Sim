@@ -163,8 +163,8 @@ def main() -> int:
                     draw_seg(ax * scale, ay * scale, bx * scale, by * scale, w_int, A_INTERNAL, False)
                 else:
                     draw_seg(ax * scale, ay * scale, bx * scale, by * scale, w_nat, A_NATIONAL, True)
-                    # 远看用的加宽国界（0.1x 下 8 世界像素 ≈ 0.8 屏幕像素）
-                    draw_seg(ax * scale, ay * scale, bx * scale, by * scale, 8.0 * px, 255, True, wide=True)
+                    # 晕边：比核心宽 3 倍、alpha 低，做出"粗线 + 外晕"的国界观感
+                    draw_seg(ax * scale, ay * scale, bx * scale, by * scale, 7.0 * px, 120, True, wide=True)
                 segs += 1
 
     print(f"segments drawn {segs}  {time.time()-t0:.1f}s")

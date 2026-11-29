@@ -29,8 +29,8 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <Border Grid.Row="0" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}"
@@ -85,7 +85,7 @@
         </Expander>
 
         <Border Grid.Row="3" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}"
-                BorderThickness="1" CornerRadius="6" Padding="10,8" Height="196">
+                BorderThickness="1" CornerRadius="6" Padding="10,8" MinHeight="180">
             <DockPanel>
                 <Grid DockPanel.Dock="Top" Margin="0,0,0,6">
                     <TextBlock Text="日志" FontSize="12" Foreground="{StaticResource Muted}"

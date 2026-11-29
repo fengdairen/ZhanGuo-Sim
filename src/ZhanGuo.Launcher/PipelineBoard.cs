@@ -116,7 +116,7 @@ public sealed class PipelineBoard
 
         var card = new Border
         {
-            Width = 196,
+            Width = 168,
             Background = CardBg,
             BorderBrush = Line,
             BorderThickness = new Thickness(1),
@@ -131,10 +131,10 @@ public sealed class PipelineBoard
     private static void AddArrow(StackPanel host) => host.Children.Add(new TextBlock
     {
         Text = "→",
-        FontSize = 18,
+        FontSize = 15,
         Foreground = new SolidColorBrush(Color.FromRgb(0xB0, 0x9A, 0x76)),
         VerticalAlignment = VerticalAlignment.Center,
-        Margin = new Thickness(6, 0, 6, 0),
+        Margin = new Thickness(2, 0, 2, 0),
     });
 
     /// <summary>按最新状态刷新每格的说明与状态胶囊。</summary>

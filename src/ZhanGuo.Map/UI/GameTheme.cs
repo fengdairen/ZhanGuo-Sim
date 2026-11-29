@@ -17,6 +17,16 @@ public static class GameTheme
         return dynamicFont;
     }
 
+    /// <summary>国名用的隶书（LiSu）。系统字体，随工程拷了一份；失败就退回衬线。</summary>
+    public static FontFile LoadLishu()
+    {
+        var font = new FontFile();
+        var err = font.LoadDynamicFont("res://assets/fonts/SimLi.ttf");
+        if (err == Error.Ok) return font;
+        GD.PushWarning($"SimLi 加载失败：{err}，国名退回宋体");
+        return LoadSerif();
+    }
+
     public static Theme Build(Font font)
     {
         var t = new Theme

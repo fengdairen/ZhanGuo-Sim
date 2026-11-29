@@ -45,8 +45,21 @@ def main() -> int:
             shutil.copy2(src, dst)
             copied += 1
 
+    # 国名用的隶书：系统里有就拷一份（不随仓库分发，assets/fonts 是 ignored）
+    lishu = MAP / "assets/fonts/SimLi.ttf"
+    if not lishu.exists():
+        for cand in (Path("C:/Windows/Fonts/simli.ttf"), Path("C:/Windows/Fonts/STLITI.TTF")):
+            if cand.exists():
+                lishu.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(cand, lishu)
+                print(f"国名字体：{cand.name} → assets/fonts/SimLi.ttf")
+                break
+        else:
+            print("国名字体：系统没有隶书（simli/STLITI），国名会退回宋体")
+
     # 烘焙产物必须已存在，否则运行期会在 MapData.Load 里报缺文件
-    need = ["parcel_id_8192.png.bin", "parcel_dist_8192.png.bin", "parcel_owners.csv", "nations.txt"]
+    need = ["parcel_id_8192.png.bin", "parcel_dist_8192.png.bin", "parcel_owners.csv", "nations.txt",
+            "nation_centroids.csv"]
     missing = [n for n in need if not (MAP / "assets/map" / n).exists()]
 
     print(f"prepare_map_project: assets copied={copied} data_synced=True baked_missing={missing}")

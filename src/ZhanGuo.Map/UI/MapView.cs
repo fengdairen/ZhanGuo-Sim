@@ -15,6 +15,17 @@ public partial class MapView : Control
 
     private static readonly Color Paper = Palette.Bg;
     private static readonly Color CityNameColor = Color.FromHtml("#3a2d20");
+    private static readonly Color NationNameColor = Color.FromHtml("#2b2118");
+
+    /// <summary>国名避让的候选位移（单位：一个标签步长），由近及远。</summary>
+    private static readonly Vector2[] LabelOffsets =
+    {
+        Vector2.Zero,
+        new(0, -1), new(0, 1), new(-1, 0), new(1, 0),
+        new(-1, -1), new(1, -1), new(-1, 1), new(1, 1),
+        new(0, -2), new(0, 2), new(-2, 0), new(2, 0),
+        new(-1, -2), new(1, -2), new(-1, 2), new(1, 2),
+    };
     private static readonly Color YiNameColor = Color.FromHtml("#5c4d3a");
     private static readonly Color RiverNameColor = Color.FromHtml("#2d5d80");
     private static readonly Color LakeNameColor = Color.FromHtml("#2f6f8f");
@@ -33,6 +44,7 @@ public partial class MapView : Control
         uniform vec2 map_size = vec2(8192.0, 7659.0);
         uniform float texel_world = 1.1109;
         uniform float fill_alpha = 0.12;
+        uniform float flat_fill = 0.0;
         uniform float shade_strength = 0.55;
         uniform float shade_width = 14.0;
         uniform int selected_nation = -1;
@@ -69,7 +81,7 @@ public partial class MapView : Control
             if (fast_fill) {
                 // 高倍：1 texel ≈ 1.7 屏幕 px，阶梯会被 2.8 px 国界和内侧渐变盖住，单点采样即可。
                 vec3 c = fill_at(UV);
-                w = (c.r + c.g + c.b > 0.0) ? 1.0 : 0.0;
+                w = (c.r + c.g + c.b > 0.0) ? 4.0 : 0.0;   // 与 4 子采样口径一致（w*0.25 = 1）
                 if (w < 0.5) discard;
                 rgb = c;
             } else {
@@ -89,15 +101,18 @@ public partial class MapView : Control
             float r = texture(parcel_dist, UV).r;
             float d = 32.0 * r * r * texel_world;
             float inner = 1.0 - clamp(d / max(shade_width, 0.5), 0.0, 1.0);
-            rgb = mix(rgb, vec3(0.22, 0.16, 0.11), inner * shade_strength);
+            rgb = mix(rgb, vec3(0.22, 0.16, 0.11), inner * shade_strength * (1.0 - flat_fill));
 
             int pc = parcel_at(UV);
             int n0 = owner_of(pc);
             float sel = (n0 > 0 && n0 == selected_nation) ? 1.0 : 0.0;
             float hov = (n0 > 0 && n0 == hover_nation) ? 1.0 : 0.0;
             float base_alpha = debug_parcels ? 0.55 : fill_alpha;
-            float alpha = base_alpha * (w * 0.25) + inner * 0.14 + sel * 0.06 + hov * 0.04;
-            COLOR = vec4(rgb, clamp(alpha, 0.0, 0.85));
+            // flat_fill=1（拉远）：整块纯国色，不留内侧渐变与边缘阴影；
+            // flat_fill=0（推近）：原来的"纸面填充 + 边缘做旧"。
+            float alpha = mix(base_alpha * (w * 0.25), base_alpha, flat_fill)
+                        + inner * 0.14 * (1.0 - flat_fill) + sel * 0.06 + hov * 0.04;
+            COLOR = vec4(rgb, clamp(alpha, 0.0, 0.92));
         }
         """;
 
@@ -113,6 +128,7 @@ public partial class MapView : Control
         uniform vec2 canvas_size = vec2(9101.0, 8509.0);
         uniform float texel_world = 1.1109;
         uniform float width_px = 2.8;
+        uniform float internal_width_px = 1.4;
         uniform float internal_alpha = 0.22;
         uniform int selected_nation = -1;
 
@@ -153,7 +169,7 @@ public partial class MapView : Control
                     int n1 = owner_of(p1);
                     if (n0 != 0 && n1 != 0) {
                         bool sel = (n0 == selected_nation) || (n1 == selected_nation);
-                        float halfw = (width_px * 0.5 + (sel ? 0.7 : 0.0)) / zoom;
+                        float halfw = ((n0 == n1 ? internal_width_px : width_px) * 0.5 + (sel ? 0.7 : 0.0)) / zoom;
                         float aa = max(0.75 / zoom, 1.2 * texel_world);
                         float a = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
                         if (a > 0.002) {
@@ -195,6 +211,8 @@ public partial class MapView : Control
 
     private readonly List<(CityGeo City, Label Label, int Index)> _labels = new();
     private readonly List<(CityGeo City, Label Label, int Index)> _yiLabels = new();
+    private readonly List<(NationSpot Spot, Label Label)> _nationLabels = new();
+    private bool _showNationNames = true;
     private bool[] _cityShown = System.Array.Empty<bool>();
     private readonly List<(RiverLabel River, Label Label)> _riverNameLabels = new();
     private readonly List<(LakeGeo Lake, Label Label)> _lakeNameLabels = new();
@@ -214,6 +232,8 @@ public partial class MapView : Control
     private bool _showRiverNames = true;
     private bool _debugParcels;
     private float _internalAlpha = 0.22f;
+    private bool _showInternal = true;
+    private float _widthOverride;
 
     private int _hoverParcel;
     private int _hoverNation;
@@ -523,9 +543,18 @@ public partial class MapView : Control
         if (_zoomLabel != null) _zoomLabel.Text = $"{_zoom:0.00}x";
         _fillMat.SetShaderParameter("fast_fill", _zoom >= 0.6f);
 
+        // 缩放分级：t=0 远（纯国色块），t=1 近（地形 + 地块界线）
+        var lod = Mathf.SmoothStep(0.22f, 0.85f, _zoom);
+        _fillMat.SetShaderParameter("flat_fill", 1f - lod);
+        _fillMat.SetShaderParameter("fill_alpha", Mathf.Lerp(0.80f, 0.55f, lod));
+        _fillMat.SetShaderParameter("shade_strength", 0.55f * lod);
+        _borderMat.SetShaderParameter("internal_alpha", _showInternal ? Mathf.Lerp(0.05f, 0.42f, lod) : 0f);
+        _borderMat.SetShaderParameter("internal_width_px", Mathf.Lerp(0.8f, 1.6f, lod));
+        _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride : Mathf.Lerp(2.4f, 3.0f, lod));
+
         if (_mountains != null)
         {
-            var alpha = _zoom <= 1.0f ? 0.26f : Mathf.Max(0f, 0.26f * (1.4f - _zoom) / 0.4f);
+            var alpha = Mathf.Lerp(0.04f, 0.26f, lod) * (_zoom <= 1.0f ? 1f : Mathf.Max(0f, (1.4f - _zoom) / 0.4f));
             _mountains.Modulate = new Color(1, 1, 1, alpha);
             _mountains.Visible = _showMountains && alpha > 0.01f;
         }
@@ -569,15 +598,27 @@ public partial class MapView : Control
         foreach (var lake in _data.Lakes)
             if (!string.IsNullOrEmpty(lake.Name))
                 _lakeNameLabels.Add((lake, MakeLabel(lake.Name, 13, LakeNameColor)));
+
+        // 国名：隶书大字，字号按领土面积开方缩放（大国名大、小国名小）
+        var lishu = GameTheme.LoadLishu();
+        var maxArea = 1f;
+        foreach (var s in _data.NationSpots) maxArea = Mathf.Max(maxArea, s.Area);
+        foreach (var spot in _data.NationSpots)
+        {
+            var k = Mathf.Sqrt(Mathf.Max(spot.Area, 1f) / maxArea);
+            var size = Mathf.RoundToInt(Mathf.Lerp(15f, 46f, k));
+            _nationLabels.Add((spot, MakeLabel(spot.Name, size, NationNameColor, lishu)));
+        }
     }
 
-    private Label MakeLabel(string text, int size, Color color)
+    private Label MakeLabel(string text, int size, Color color, Font? font = null)
     {
         var label = new Label { Text = text, MouseFilter = Control.MouseFilterEnum.Ignore, Visible = false };
         label.AddThemeFontSizeOverride("font_size", size);
         label.AddThemeColorOverride("font_color", color);
         label.AddThemeColorOverride("font_outline_color", Paper);
         label.AddThemeConstantOverride("outline_size", 4);
+        if (font != null) label.AddThemeFontOverride("font", font);
         label.ResetSize();
         _labelLayer.AddChild(label);
         return label;
@@ -589,6 +630,40 @@ public partial class MapView : Control
         var view = ViewRect();
         var placed = _placedLabels;
         placed.Clear();
+
+        // 国名先放：远看它最重要，城邑名要绕开它。
+        // 缩放分级：z≈0.10 全显；到 0.55 开始淡出，1.0 完全让位给城邑名。
+        // 小国挨在一起时会重叠，按面积从大到小放，放不下就上下左右挪。
+        var nationAlpha = 1f - Mathf.SmoothStep(0.55f, 1.0f, _zoom);
+        foreach (var (spot, label) in _nationLabels.OrderByDescending(x => x.Spot.Area))
+        {
+            var screen = WorldToScreen(spot.Center);
+            var visible = _showNationNames && nationAlpha > 0.03f && view.HasPoint(screen);
+            if (visible)
+            {
+                label.Modulate = new Color(1, 1, 1, nationAlpha);
+                var size = label.GetCombinedMinimumSize();
+                var step = new Vector2(size.X * 0.55f + 6f, size.Y + 6f);
+                var pos = (Vector2?)null;
+                foreach (var off in LabelOffsets)
+                {
+                    var cand = screen - size * 0.5f + off * step;
+                    var rect = new Rect2(cand, size).Grow(2);
+                    if (!placed.Any(r => r.Intersects(rect)))
+                    {
+                        pos = cand;
+                        break;
+                    }
+                }
+                visible = pos != null;
+                if (pos != null)
+                {
+                    label.Position = pos.Value;
+                    placed.Add(new Rect2(pos.Value, size).Grow(2));
+                }
+            }
+            if (label.Visible != visible) label.Visible = visible;
+        }
 
         foreach (var (city, label, index) in _labels)
         {
@@ -820,12 +895,18 @@ public partial class MapView : Control
         _fillMat.SetShaderParameter("debug_parcels", on);
     }
 
-    public void SetBorderWidth(float width) => _borderMat.SetShaderParameter("width_px", width);
+    public void SetBorderWidth(float width)
+    {
+        _widthOverride = width;
+        _borderMat.SetShaderParameter("width_px", width);
+    }
 
     public void SetInternalAlpha(float alpha)
     {
+        // 0 = 关掉内部地块线；非 0 只是"打开"，实际透明度由缩放分级决定（见 ApplyTransform）。
+        _showInternal = alpha > 0.01f;
         _internalAlpha = alpha;
-        _borderMat.SetShaderParameter("internal_alpha", alpha);
+        if (!_showInternal) _borderMat.SetShaderParameter("internal_alpha", 0f);
     }
 
     public void SelectNationById(string id)
@@ -971,13 +1052,14 @@ public partial class MapView : Control
         rv.AddChild(Toggle("海岸", true, v => { _vectors.ShowCoasts = v; _vectors.RefreshVisibility(); }));
         rv.AddChild(Toggle("城邑点", true, v => { _cities.Visible = v; }));
         rv.AddChild(Toggle("地名", true, v => { _showNames = v; UpdateLabels(); }));
+        rv.AddChild(Toggle("国名", true, v => { _showNationNames = v; UpdateLabels(); }));
         rv.AddChild(Toggle("内部地块线", true, v => SetInternalAlpha(v ? 0.22f : 0.0f)));
         rv.AddChild(Toggle("山地", true, v => { _showMountains = v; ApplyTransform(); }));
         rv.AddChild(Toggle("一地一色", false, SetDebugParcels));
         rv.AddChild(Ui.Sep());
         rv.AddChild(Ui.Wrap(
             "国界 = 相邻地块归属不同；归属只改 parcel_owners.csv，不重烘地图。\n"
-            + "地块边界来自距离场，屏幕线宽恒定 2.8 px。", 12, Palette.Muted));
+            + "缩放分级：拉远 → 国色块 + 国名；推近 → 地块配色 + 地块线（受此处缩放出图）。", 12, Palette.Muted));
         rv.AddChild(Ui.Spacer(0, expandY: true));
 
         var bottom = new MarginContainer { MouseFilter = Control.MouseFilterEnum.Ignore };

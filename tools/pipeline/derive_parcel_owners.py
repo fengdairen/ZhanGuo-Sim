@@ -41,6 +41,59 @@ RES = 4096  # 归属回填用 4096 分辨率（旧国号图就是这个尺寸）
 AUTHORITATIVE = REPO / "data" / "map" / "parcel_owners.csv"
 
 
+def _ring_centroid(ring):
+    """多边形质心 + 面积（shoelace）；退化时回退外接框中心。"""
+    a = 0.0
+    cx = 0.0
+    cy = 0.0
+    n = len(ring)
+    for i in range(n):
+        x0, y0 = ring[i]
+        x1, y1 = ring[(i + 1) % n]
+        cross = x0 * y1 - x1 * y0
+        a += cross
+        cx += (x0 + x1) * cross
+        cy += (y0 + y1) * cross
+    a *= 0.5
+    if abs(a) < 1e-6:
+        xs = [p[0] for p in ring]
+        ys = [p[1] for p in ring]
+        return 0.0, (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    return abs(a), cx / (6 * a), cy / (6 * a)
+
+
+def write_nation_centroids(claims, table, nations, index_of) -> None:
+    """按地块面积加权算各国质心，写 assets/map/nation_centroids.csv（国名标注用）。
+
+    归属一改这里就跟着更新——国名要落在该国领土的重心上，不能写死。
+    """
+    acc: dict[str, list[float]] = {}
+    for c in claims:
+        cid = str(c["id"])
+        nat = table.get(cid, ("", ""))[0]
+        if not nat or not c.get("ring"):
+            continue
+        area, cx, cy = _ring_centroid(c["ring"])
+        if area <= 0:
+            continue
+        e = acc.setdefault(nat, [0.0, 0.0, 0.0])
+        e[0] += area
+        e[1] += cx * area
+        e[2] += cy * area
+
+    by_id = {n["id"]: n for n in nations}
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    with (ASSETS / "nation_centroids.csv").open("w", encoding="utf-8", newline="") as f:
+        f.write("nation_index,nation_id,name,area,cx,cy\n")
+        for nat, (area, sx, sy) in sorted(acc.items(), key=lambda kv: -kv[1][0]):
+            idx = index_of.get(nat, 0)
+            if not idx:
+                continue
+            name = (by_id.get(nat) or {}).get("name") or nat
+            f.write(f"{idx},{nat},{name},{area:.1f},{sx/area:.2f},{sy/area:.2f}\n")
+    print(f"centroids {len(acc)} nations → assets/map/nation_centroids.csv")
+
+
 def from_authoritative(claims, index_of, nations) -> int:
     """读 data/map/parcel_owners.csv（parcel_id,nation,faction）→ 写运行时表。"""
     import csv
@@ -73,6 +126,8 @@ def from_authoritative(claims, index_of, nations) -> int:
         f.write("parcel_id,nation_index,nation_id,faction,since,source,share\n")
         for r in sorted(rows):
             f.write(",".join(str(v) for v in r) + "\n")
+
+    write_nation_centroids(claims, table, nations, index_of)
 
     OUT_REPORT.parent.mkdir(parents=True, exist_ok=True)
     lines = [

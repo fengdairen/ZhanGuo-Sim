@@ -23,6 +23,16 @@ public sealed class NationInfo
     public Color Color;
 }
 
+/// <summary>国名标注：国家领土的重心 + 面积（面积用来定字号）。</summary>
+public sealed class NationSpot
+{
+    public int Index;
+    public string Id = "";
+    public string Name = "";
+    public Vector2 Center;
+    public float Area;
+}
+
 public sealed class GeoLine
 {
     public string Id = "";
@@ -101,6 +111,9 @@ public sealed class MapData
     /// <summary>地块几何（只用于信息展示与校验，渲染不读它）。</summary>
     public Dictionary<int, string> ParcelNames { get; } = new();
 
+    /// <summary>国名标注点位（按地块面积加权的质心，derive_parcel_owners.py 写）。</summary>
+    public List<NationSpot> NationSpots { get; } = new();
+
     public List<Vector2[]> Sea { get; }
     public List<LakeGeo> Lakes { get; }
     public List<RiverGeo> Rivers { get; }
@@ -115,7 +128,7 @@ public sealed class MapData
     private MapData(ParcelMeta meta, List<NationInfo> nations, byte[] owners,
         List<Vector2[]> sea, List<LakeGeo> lakes, List<RiverGeo> rivers, List<CoastGeo> coasts,
         List<CityGeo> cities, List<RiverLabel> riverLabels, List<TribeGeo> tribes,
-        Dictionary<int, string> parcelNames)
+        Dictionary<int, string> parcelNames, List<NationSpot> nationSpots)
     {
         Meta = meta;
         Owners = owners;
@@ -129,6 +142,7 @@ public sealed class MapData
         RiverLabels = riverLabels;
         Tribes = tribes;
         ParcelNames = parcelNames;
+        NationSpots.AddRange(nationSpots);
         Meta.TexelWorld = meta.Canvas.X / meta.IdSize.X;
     }
 
@@ -138,6 +152,7 @@ public sealed class MapData
         var nations = ReadNations();
         var owners = ReadOwners();
         var parcelNames = ReadParcelNames();
+        var nationSpots = ReadNationSpots();
         var sea = ReadSea();
         var lakes = ReadLakes();
         var rivers = ReadRivers();
@@ -150,7 +165,7 @@ public sealed class MapData
                  + $"nations={nations.Count} owned={CountOwned(owners)} sea={sea.Count} lakes={lakes.Count} "
                  + $"rivers={rivers.Count} coast={coasts.Count} cities={cities.Count} riverLabels={riverLabels.Count} "
                  + $"tribes={tribes.Count}");
-        return new MapData(meta, nations, owners, sea, lakes, rivers, coasts, cities, riverLabels, tribes, parcelNames);
+        return new MapData(meta, nations, owners, sea, lakes, rivers, coasts, cities, riverLabels, tribes, parcelNames, nationSpots);
     }
 
     private static int CountOwned(byte[] owners)
@@ -302,6 +317,30 @@ public sealed class MapData
             if (int.TryParse(id, out var pid)) map[pid] = Csv.Get(r, h, "name");
         }
         return map;
+    }
+
+    private static List<NationSpot> ReadNationSpots()
+    {
+        var list = new List<NationSpot>();
+        var rows = Csv.Parse(ReadText("res://assets/map/nation_centroids.csv"));
+        if (rows.Count == 0) return list;
+        var h = Csv.Header(rows[0]);
+        foreach (var r in rows.Skip(1))
+        {
+            if (!int.TryParse(Csv.Get(r, h, "nation_index"), out var idx) || idx <= 0) continue;
+            if (!float.TryParse(Csv.Get(r, h, "area"), out var area)) continue;
+            if (!float.TryParse(Csv.Get(r, h, "cx"), out var cx)) continue;
+            if (!float.TryParse(Csv.Get(r, h, "cy"), out var cy)) continue;
+            list.Add(new NationSpot
+            {
+                Index = idx,
+                Id = Csv.Get(r, h, "nation_id"),
+                Name = Csv.Get(r, h, "name"),
+                Center = new Vector2(cx, cy),
+                Area = area,
+            });
+        }
+        return list;
     }
 
     private static List<CoastGeo> ReadCoasts()

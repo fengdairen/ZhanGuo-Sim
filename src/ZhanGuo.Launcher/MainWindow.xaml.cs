@@ -324,7 +324,7 @@ public partial class MainWindow : Window
     private async Task RunAllSteps()
     {
         foreach (var name in new[] { "只重建 ID 图 + 一地一色", "只重建距离场 + 拾取图",
-                                     "同步归属到运行时（控制台 → 游戏）" })
+                                     "重建边界掩码", "同步归属到运行时（控制台 → 游戏）" })
         {
             await RunAsync(FindAction(name), null);
             RefreshBoard();

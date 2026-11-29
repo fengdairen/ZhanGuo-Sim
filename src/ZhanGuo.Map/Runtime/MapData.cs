@@ -227,6 +227,19 @@ public sealed class MapData
         return texture;
     }
 
+    /// <summary>边界掩码（R8）：烘焙期画好的地块线/国界线，带抗锯齿；湖内已剪断。</summary>
+    public Texture2D? LoadBorderMaskTexture()
+    {
+        var path = "res://assets/map/parcel_border_mask_8192.png.bin";
+        if (!Godot.FileAccess.FileExists(path)) return null;
+        var image = DecodePng(path);
+        if (image == null) return null;
+        if (image.GetFormat() != Image.Format.R8) image.Convert(Image.Format.R8);
+        var texture = ImageTexture.CreateFromImage(image);
+        image.Dispose();
+        return texture;
+    }
+
     /// <summary>CPU 拾取图（2048 宽 RG8），点击/悬停用。</summary>
     public Image LoadPickImage() => ToRg8(DecodePng("res://assets/map/parcel_pick_2048.png.bin"));
 

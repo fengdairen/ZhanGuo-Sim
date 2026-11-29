@@ -11,6 +11,8 @@ public partial class MainWindow : Window
     private readonly List<Button> _buttons = new();
     private readonly string _logPath;
     private bool _busy;
+    private readonly PipelineBoard _board = new();
+    private PipelineStatus _pipe = new();
 
     public int ButtonCount => _buttons.Count;
 
@@ -33,7 +35,14 @@ public partial class MainWindow : Window
 
         RepoText.Text = "仓库：" + _repo;
         BuildTabs();
+        _board.Build(BoardPanel, OnBoardAction);
+        BoardRunAllBtn.Click += async (_, _) => await RunAllSteps();
         RefreshStatus();
+        RefreshBoard();
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        timer.Tick += (_, _) => { if (!_busy) RefreshBoard(); };
+        timer.Start();
+        Activated += (_, _) => RefreshBoard();
         if (Integrity.IsRestricted)
         {
             IntegrityBanner.Visibility = Visibility.Visible;
@@ -223,7 +232,7 @@ public partial class MainWindow : Window
         };
     }
 
-    private async Task RunAsync(LauncherAction action, Button button)
+    private async Task RunAsync(LauncherAction action, Button? button)
     {
         if (_busy) return;
         _busy = true;
@@ -277,6 +286,53 @@ public partial class MainWindow : Window
             StatusText.Text = "状态读取失败：" + ex.Message;
         }
     }
+
+    private void RefreshBoard()
+    {
+        _pipe = PipelineStatus.Load(_repo);
+        _board.Update(_pipe);
+    }
+
+    private async void OnBoardAction(string key)
+    {
+        switch (key)
+        {
+            case "border_editor":
+                await RunAsync(FindAction("边界 / 地块编辑器"), null);
+                break;
+            case "parcel_owners":
+                await RunAsync(FindAction("地块归属控制台"), null);
+                break;
+            case "id":
+                await RunAsync(FindAction("只重建 ID 图 + 一地一色"), null);
+                RefreshBoard();
+                break;
+            case "dist":
+                await RunAsync(FindAction("只重建距离场 + 拾取图"), null);
+                RefreshBoard();
+                break;
+            case "owners":
+                await RunAsync(FindAction("同步归属到运行时（控制台 → 游戏）"), null);
+                RefreshBoard();
+                break;
+            case "run":
+                await RunAsync(FindAction("构建 + 启动（Debug）"), null);
+                break;
+        }
+    }
+
+    private async Task RunAllSteps()
+    {
+        foreach (var name in new[] { "只重建 ID 图 + 一地一色", "只重建距离场 + 拾取图",
+                                     "同步归属到运行时（控制台 → 游戏）" })
+        {
+            await RunAsync(FindAction(name), null);
+            RefreshBoard();
+        }
+    }
+
+    private static LauncherAction FindAction(string name) =>
+        Actions.All.FirstOrDefault(a => a.Name == name) ?? Actions.All[0];
 
     private void OnElevateRestart(object sender, RoutedEventArgs e)
     {

@@ -23,32 +23,27 @@ public static class Browser
         if (Environment.GetEnvironmentVariable("ZHANGUO_SPAWN_BROWSER") == "1")
             return SpawnAppWindow(url, log);
 
-        // 关联修好之后，ShellExecute 会由 Explorer 直接开浏览器，绕开本进程的限制。
-        if (AssociationHealthy(out var detail))
-        {
-            if (TryShell(url, log)) return true;
-            log($"  系统关联可用（{detail}），但 ShellExecute 没成功");
-        }
-        else
-        {
-            log($"  系统 http 关联不可用（{detail}）；可运行「修复浏览器关联（UAC）」一次性修好");
-        }
-
+        // 顺序很重要：本机实测 ShellExecute 即使关联正确也会"返回成功但什么都不做"
+        // （由本进程拉起 Edge 时，沙箱挡掉 Chromium 的命名管道/用户目录，进程直接退）。
+        // 所以先尝试交接给**已经在运行**的浏览器，最后才 ShellExecute / 剪贴板。
         if (IsRunning("msedge"))
         {
             if (TryProtocol(EdgeProtocol + url, "已运行的 Edge", log)) return true;
             if (TryHandoffSpawn(EdgePath(), url, log)) return true;
-            log("  Edge 在跑，但交接没成功；请 Ctrl+V 粘贴剪贴板里的网址");
+            log("  Edge 在跑，但交接没成功（会被沙箱挡）；请 Ctrl+V 粘贴剪贴板里的网址");
             return false;
         }
-        else if (IsRunning("chrome"))
+        if (IsRunning("chrome"))
         {
             if (TryProtocol(ChromeProtocol + url, "已运行的 Chrome", log)) return true;
             log("  Chrome 在跑，但交接没成功；请 Ctrl+V 粘贴剪贴板里的网址");
             return false;
         }
 
-        log("  没有运行中的浏览器：网址已复制到剪贴板，请打开 Edge 后 Ctrl+V");
+        // 没有运行中的浏览器：试着让系统拉一个（关联修好后可能行），失败就只能粘贴
+        if (AssociationHealthy(out var detail) && TryShell(url, log)) return true;
+        log($"  系统关联：{detail}；没有运行中的浏览器，也没有拉起来");
+        log("  网址已复制到剪贴板：请先打开 Edge，再 Ctrl+V");
         return false;
     }
 

@@ -33,6 +33,13 @@ public partial class MainWindow : Window
         RepoText.Text = "仓库：" + _repo;
         BuildTabs();
         RefreshStatus();
+        if (Integrity.IsRestricted)
+        {
+            IntegrityBanner.Visibility = Visibility.Visible;
+            IntegrityBanner.Text = $"⚠ 当前进程完整性：{Integrity.Describe()}"
+                                   + "　浏览器交接/自动打开会失败（Godot、烘焙、编辑器服务不受影响）。"
+                                   + "要自动开浏览器，请从资源管理器双击「启动台.cmd」启动；否则用「复制网址」+ Ctrl+V。";
+        }
         RefreshBtn.Click += (_, _) => RefreshStatus();
         CancelBtn.Click += (_, _) =>
         {

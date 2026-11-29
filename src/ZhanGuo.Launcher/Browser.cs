@@ -23,6 +23,14 @@ public static class Browser
         if (Environment.GetEnvironmentVariable("ZHANGUO_SPAWN_BROWSER") == "1")
             return SpawnAppWindow(url, log);
 
+        // 低完整性进程（沙箱）交不出去，也不必尝试——Windows 直接拒绝。
+        if (Integrity.IsRestricted)
+        {
+            log($"  当前进程完整性 {Integrity.Describe()}，无法把网址交给普通权限的浏览器");
+            log("  从资源管理器双击「启动台.cmd」启动（那样是 Medium），或直接用剪贴板 Ctrl+V");
+            return false;
+        }
+
         // 顺序很重要：本机实测 ShellExecute 即使关联正确也会"返回成功但什么都不做"
         // （由本进程拉起 Edge 时，沙箱挡掉 Chromium 的命名管道/用户目录，进程直接退）。
         // 所以先尝试交接给**已经在运行**的浏览器，最后才 ShellExecute / 剪贴板。

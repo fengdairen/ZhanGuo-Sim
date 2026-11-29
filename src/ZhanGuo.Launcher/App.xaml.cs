@@ -37,6 +37,7 @@ public partial class App : Application
         try
         {
             Boot($"start pid={Environment.ProcessId} args=[{string.Join(" ", e.Args)}] repo={repo} cwd={Directory.GetCurrentDirectory()}");
+            Boot($"integrity={Integrity.Describe()}");
 
             // 单实例：第二次双击不再"杀掉/顶掉"第一个窗口，而是把它叫到前台。
             _single = new Mutex(true, @"Local\ZhanGuo.Launcher.Single", out var isFirst);

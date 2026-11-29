@@ -46,6 +46,8 @@
                                TextTrimming="CharacterEllipsis" />
                     <TextBlock x:Name="StatusText" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0"
                                TextWrapping="Wrap" />
+                    <TextBlock x:Name="IntegrityBanner" FontSize="12" Foreground="#8B2E2E" Margin="0,4,0,0"
+                               TextWrapping="Wrap" Visibility="Collapsed" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="RefreshBtn" Content="刷新状态" />

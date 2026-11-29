@@ -62,6 +62,57 @@ def _ring_centroid(ring):
     return abs(a), cx / (6 * a), cy / (6 * a)
 
 
+def write_national_mask() -> None:
+    """烘焙"国界掩码"：相邻 texel 归属不同（且都不是无主/海）的边上标 255。
+
+    放大后 shader 只需查这张表来决定"这是国界还是地块线"，
+    不再靠跨边采样猜邻国（窄地块、尖角处会跳过头，导致国界线不生成）。
+    """
+    id_path = ASSETS / "parcel_id_8192.png.bin"
+    own_path = ASSETS / "parcel_owners.csv"
+    if not id_path.exists() or not own_path.exists():
+        print("national_mask skipped（缺 id 图或归属表）")
+        return
+
+    arr = np.asarray(Image.open(io.BytesIO(id_path.read_bytes())))
+    ids = (arr.astype(np.uint16) if arr.ndim == 2
+           else arr[:, :, 0].astype(np.uint16) + arr[:, :, 1].astype(np.uint16) * np.uint16(256))
+    h, w = ids.shape
+
+    lut = np.zeros(256, dtype=np.uint8)
+    with own_path.open(encoding="utf-8-sig", newline="") as fh:
+        import csv as _csv
+        for r in _csv.DictReader(fh):
+            pid = int(str(r["parcel_id"]).lstrip("pP"))
+            idx = int(r["nation_index"])
+            if 0 <= idx < 256:
+                lut[pid & 0xFF] = np.uint8(idx) if pid < 256 else lut[pid & 0xFF]
+
+    # 只支持 0..255 的索引表（P 社方案本来就是 8 位国号）
+    owner = lut[np.clip(ids, 0, 255)]
+    o = owner.astype(np.int16)
+    mask = np.zeros((h, w), dtype=bool)
+
+    a = o[:, :-1]
+    b = o[:, 1:]
+    d = (a > 0) & (b > 0) & (a != b)
+    mask[:, :-1] |= d
+    mask[:, 1:] |= d
+
+    a2 = o[:-1, :]
+    b2 = o[1:, :]
+    d2 = (a2 > 0) & (b2 > 0) & (a2 != b2)
+    mask[:-1, :] |= d2
+    mask[1:, :] |= d2
+
+    out = (mask * 255).astype(np.uint8)
+    buf = io.BytesIO()
+    Image.fromarray(out, "L").save(buf, format="PNG", optimize=True)
+    raw = buf.getvalue()
+    (ASSETS / "parcel_national_8192.png.bin").write_bytes(raw)
+    print(f"national_mask {w}x{h} png={len(raw)/1e6:.2f} MB edge={int(mask.sum())}")
+
+
 def write_nation_centroids(claims, table, nations, index_of) -> None:
     """按地块面积加权算各国质心，写 assets/map/nation_centroids.csv（国名标注用）。
 
@@ -128,6 +179,7 @@ def from_authoritative(claims, index_of, nations) -> int:
             f.write(",".join(str(v) for v in r) + "\n")
 
     write_nation_centroids(claims, table, nations, index_of)
+    write_national_mask()
 
     # nations.txt 也要跟着写：颜色/名字改了而这里不写，游戏里就还是旧色
     nat_doc = {"nations": [

@@ -172,48 +172,16 @@ public partial class MapView : Control
         }
 
         void fragment() {
-            vec4 outc = vec4(0.0);
+            // 纯距离场画线：颜色/宽度都不逐像素分类（逐像素查 ID 会在 2x 下露出 2x2 的方块感）
             float r = texture(parcel_dist, UV).r;
             float d = 32.0 * r * r * texel_world;
-            float max_half = (width_px * 0.5 + 0.9) / zoom;
-            if (d <= max_half + 2.0 / zoom) {
-                vec2 g = vec2(dFdx(d), dFdy(d));
-                if (dot(g, g) > 1e-12) {
-                    vec2 dir = -normalize(g);
-                    int p0 = parcel_at(UV);
-                    float step_world = max(d + 2.0 / zoom, 2.5 * texel_world);
-                    vec2 duv = dir * step_world / canvas_size;
-                    int pA = parcel_at(UV + duv);
-                    int pB = parcel_at(UV - duv);
-                    int p1 = (pA != p0) ? pA : pB;
-
-                    int n0 = nation_of(p0);
-                    int n1 = nation_of(p1);
-                    float f0 = faction_mode ? float(faction_of(p0)) : 0.0;
-                    float f1 = faction_mode ? float(faction_of(p1)) : 0.0;
-                    if (n0 != 0 && n1 != 0) {
-                        bool same = faction_mode ? (f0 == f1) : (n0 == n1);
-                        bool sel = (n0 == selected_nation) || (n1 == selected_nation);
-                        float halfw = ((same ? internal_width_px : width_px) * 0.5 + (sel ? 0.7 : 0.0)) / zoom;
-                        float aa = max(1.1 / zoom, 0.55 * texel_world);
-                        float a = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
-                        if (a > 0.002) {
-                            vec3 c0 = f0 > 0.0 ? faction_color(int(f0)) : nation_color(n0);
-                            vec3 c1 = f1 > 0.0 ? faction_color(int(f1)) : nation_color(n1);
-                            if (same) {
-                                vec3 c = mix(c0, vec3(0.26, 0.21, 0.16), 0.22);
-                                outc = vec4(c, internal_alpha * 0.70 * a);
-                            } else {
-                                vec3 c = sel ? nation_color(selected_nation) : mix(c0, c1, 0.5);
-                                c = mix(c, vec3(0.28, 0.23, 0.18), sel ? 0.22 : 0.30);
-                                outc = vec4(c, 0.88 * a);
-                            }
-                        }
-                    }
-                }
-            }
-            if (outc.a <= 0.002) discard;
-            COLOR = outc;
+            float halfw = width_px * 0.5 / zoom;
+            float aa = max(1.2 / zoom, 0.6 * texel_world);
+            if (d > halfw + 2.0 * aa) discard;
+            float a = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
+            if (a <= 0.002) discard;
+            // 不透明度必须够高：半透明时下面的绢纹会透上来，把线切成"麻绳"
+            COLOR = vec4(vec3(0.24, 0.19, 0.13), max(internal_alpha, 0.92) * a);
         }
         """;
 
@@ -426,7 +394,9 @@ public partial class MapView : Control
         {
             Texture = MakeWhiteTexture(),
             Centered = false,
-            TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
+            // 关键：边界精灵必须线性过滤，否则 parcel_dist 被 nearest 采样，
+            // 等值线会碎成"串珠/台阶"（这就是放大看着有像素感的真正原因）。
+            TextureFilter = CanvasItem.TextureFilterEnum.Linear,
             TextureRepeat = CanvasItem.TextureRepeatEnum.Disabled,
             Material = _borderMat,
             Scale = _data.Meta.Canvas,
@@ -435,10 +405,12 @@ public partial class MapView : Control
         // 边界放在水系之下：河湖压在界线上，不会出现"界线把河盖没"
         _vectors.MoveChild(_borders, 0);
 
-        // 放大用的矢量地块边界（在 shader 边界之上，避免位图阶梯）
+        // 放大用的矢量边界（湖内已剪断），z≥0.95 时接管
         _parcelLines = new MapParcelVectorLayer { Data = _data };
         _parcelLines.Build();
         _world.AddChild(_parcelLines);
+
+        // 放大用的矢量地块边界（在 shader 边界之上，避免位图阶梯）
 
         _cities = new MapCityLayer(_data) { ZIndex = 2 };
         _world.AddChild(_cities);
@@ -613,14 +585,14 @@ public partial class MapView : Control
         // 推近到 0.95x 以上改由矢量层画（shader 线跟着位图阶梯走，放大会露齿）
         var vectorLines = _zoom >= 0.95f;
         _borderMat.SetShaderParameter("internal_alpha",
-            (_showInternal && !vectorLines && _parcelLines != null) ? 0.58f * innerVis : 0f);
+            (_showInternal && !vectorLines) ? 0.58f * innerVis : 0f);
         if (_parcelLines != null)
         {
             _parcelLines.SetZoom(_zoom);
             _parcelLines.Visible = _showInternal && vectorLines;
         }
         _borderMat.SetShaderParameter("internal_width_px", Mathf.Lerp(0.8f, 1.6f, lod));
-        _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride : Mathf.Lerp(2.0f, 2.6f, lod));
+        _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride : Mathf.Lerp(2.2f, 2.8f, lod));
 
         if (_mountains != null)
         {
@@ -1001,6 +973,10 @@ public partial class MapView : Control
         _debugParcels = on;
         _fillMat.SetShaderParameter("debug_parcels", on);
     }
+
+    public void DebugHideFill() => _fill.Visible = false;
+
+    public void DebugHideSilk() { if (_silk != null) _silk.Visible = false; }
 
     public void SetBorderWidth(float width)
     {

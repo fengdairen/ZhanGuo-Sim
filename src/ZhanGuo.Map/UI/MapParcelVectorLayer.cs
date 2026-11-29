@@ -1,15 +1,16 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Godot;
 using ZhanGuo.Map.Runtime;
 
 namespace ZhanGuo.Map.UI;
 
 /// <summary>
-/// 放大时的矢量地块边界：直接从 borders.json 的轮廓画折线，
-/// 不经过 8192 位图，所以放到 2~6x 也不会露出 texel 阶梯（P 社那种观感）。
-/// 只在 zoom 超过阈值时启用；远看仍用距离场 shader（细线 + 按国界分级）。
+/// 放大时的矢量地块边界（z ≥ 0.95 才显示）。
+///
+/// 为什么还要矢量：位图距离场的等值线是"到阶梯边的距离"，放大到 2x 会沿台阶走；
+/// 直接用 borders.json 的轮廓画线则天然平滑。代价是它不知道"湖盖住地块"这件事，
+/// 所以 Build 时先用湖泊多边形把线**剪断**——湖里不画线，和 ID 图的湖地块保持一致。
 /// </summary>
 public partial class MapParcelVectorLayer : Node2D
 {
@@ -18,23 +19,76 @@ public partial class MapParcelVectorLayer : Node2D
     public required MapData Data;
     public float Zoom = 1;
 
-    private readonly List<(int Parcel, Vector2[] Ring, Rect2 Bounds)> _shapes = new();
+    private readonly List<(Vector2[] Line, Rect2 Bounds)> _lines = new();
     private bool _built;
 
-    private static readonly Color Ink = new(0.16f, 0.12f, 0.08f);
+    private static readonly Color Ink = new(0.22f, 0.17f, 0.12f, 0.92f);
 
     public void Build()
     {
         if (_built) return;
         _built = true;
+
+        var lakes = new List<Vector2[]>();
+        foreach (var l in Data.Lakes)
+            if (l.Points.Length >= 3) lakes.Add(l.Points);
+
         foreach (var p in Data.ParcelShapes)
         {
             if (p.Ring.Length < 3) continue;
-            var b = Bounds(p.Ring);
-            _shapes.Add((p.Id, p.Ring, b));
+            AddClipped(p.Ring, lakes);
             foreach (var hole in p.Holes)
-                _shapes.Add((p.Id, hole, Bounds(hole)));
+                if (hole.Length >= 3) AddClipped(hole, lakes);
         }
+    }
+
+    /// <summary>把一圈点按"是否在湖里"切成若干段，湖内的段丢掉。</summary>
+    private void AddClipped(Vector2[] ring, List<Vector2[]> lakes)
+    {
+        var run = new List<Vector2>(ring.Length + 1);
+        void Flush()
+        {
+            if (run.Count >= 2) Save(run);
+            run.Clear();
+        }
+        foreach (var pt in ring)
+        {
+            if (InsideAnyLake(pt, lakes))
+            {
+                Flush();
+                continue;
+            }
+            run.Add(pt);
+        }
+        if (run.Count >= 2) Save(run);      // 闭合环：最后一段单独画，视觉上够用
+    }
+
+    private void Save(List<Vector2> pts)
+    {
+        var p = pts.ToArray();
+        if (p.Length < 2) return;
+        _lines.Add((p, Bounds(p)));
+    }
+
+    private static bool InsideAnyLake(Vector2 p, List<Vector2[]> lakes)
+    {
+        foreach (var ring in lakes)
+            if (Inside(p, ring)) return true;
+        return false;
+    }
+
+    private static bool Inside(Vector2 p, Vector2[] ring)
+    {
+        var inside = false;
+        for (int i = 0, j = ring.Length - 1; i < ring.Length; j = i++)
+        {
+            var a = ring[i];
+            var b = ring[j];
+            if ((a.Y > p.Y) != (b.Y > p.Y) &&
+                p.X < (b.X - a.X) * (p.Y - a.Y) / (b.Y - a.Y) + a.X)
+                inside = !inside;
+        }
+        return inside;
     }
 
     private static Rect2 Bounds(Vector2[] pts)
@@ -59,26 +113,18 @@ public partial class MapParcelVectorLayer : Node2D
 
     public override void _Draw()
     {
-        if (!Visible || _shapes.Count == 0) return;
+        if (!Visible || _lines.Count == 0) return;
 
-        // 视口（世界坐标），用来剔除看不见的地块
-        var view = GetViewportRect().Size / Zoom;
         var inv = GetGlobalTransformWithCanvas().AffineInverse();
         var tl = inv * Vector2.Zero;
-        var br = inv * (GetViewportRect().Size);
-        var viewRect = new Rect2(tl, br - tl).Grow(8f / Mathf.Max(Zoom, 0.01f));
+        var br = inv * GetViewportRect().Size;
+        var view = new Rect2(tl, br - tl).Grow(12f / Mathf.Max(Zoom, 0.01f));
 
-        // 线宽至少盖住一个位图 texel：填充边缘是 8192 位图，最多偏离真实边 1 texel，
-        // 线太细会在两侧露出锯齿边。
-        var width = Mathf.Max(2.2f / Mathf.Max(Zoom, 0.01f), 2.2f * Data.Meta.TexelWorld);
-        foreach (var (_, ring, bounds) in _shapes)
+        var width = Mathf.Max(2.2f / Mathf.Max(Zoom, 0.01f), 1.9f * Data.Meta.TexelWorld);
+        foreach (var (line, bounds) in _lines)
         {
-            if (!viewRect.Intersects(bounds)) continue;
-            var closed = new Vector2[ring.Length + 1];
-            Array.Copy(ring, closed, ring.Length);
-            closed[^1] = ring[0];
-            DrawPolyline(closed, Ink, width, true);
+            if (!view.Intersects(bounds)) continue;
+            DrawPolyline(line, Ink, width, true);
         }
-        _ = view;
     }
 }

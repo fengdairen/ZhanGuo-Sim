@@ -230,7 +230,10 @@ public sealed class MapData
     /// <summary>边界掩码（R8）：烘焙期画好的地块线/国界线，带抗锯齿；湖内已剪断。</summary>
     public Texture2D? LoadBorderMaskTexture()
     {
-        var path = "res://assets/map/parcel_border_mask_8192.png.bin";
+        // 优先用 16384 的（2x 下每 texel ≈1.1 屏幕像素）；没有就退回 8192
+        var path = "res://assets/map/parcel_border_mask_16384.png.bin";
+        if (!Godot.FileAccess.FileExists(path))
+            path = "res://assets/map/parcel_border_mask_8192.png.bin";
         if (!Godot.FileAccess.FileExists(path)) return null;
         var image = DecodePng(path);
         if (image == null) return null;

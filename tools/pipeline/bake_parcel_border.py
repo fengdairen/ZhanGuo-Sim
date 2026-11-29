@@ -34,8 +34,9 @@ OWNERS = REPO / "src/ZhanGuo.Map/assets/map/parcel_owners.csv"  # 含 nation_ind
 LAKES = REPO / "data/map/vector/lakes_drawn.json"
 
 SS = 3                 # 每边超采样倍数
-W_INTERNAL = 1.6       # texel
-W_NATIONAL = 2.8
+WIDTH = 16384          # 掩码宽度（ID 图 8192，这里翻倍）
+W_INTERNAL_WORLD = 1.2     # 世界像素（地块线）
+W_NATIONAL_WORLD = 2.4     # 世界像素（国界）
 A_INTERNAL = 150       # 0..255
 A_NATIONAL = 240
 
@@ -79,11 +80,14 @@ def main() -> int:
     t0 = time.time()
     meta = json.loads((ASSETS / "parcel_meta.txt").read_text(encoding="utf-8"))
     canvas = meta["canvas"]
-    w, h = meta["id_size"]
+    w = WIDTH
+    h = round(canvas[1] * w / canvas[0])
     scale = w / canvas[0]
 
     ids = decode_ids((ASSETS / "parcel_id_8192.png.bin").read_bytes())
-    print(f"id {w}x{h}  load {time.time()-t0:.1f}s")
+    id_h, id_w = ids.shape
+    id_scale = id_w / canvas[0]
+    print(f"mask {w}x{h}  id {id_w}x{id_h}  load {time.time()-t0:.1f}s")
 
     own = {}
     with OWNERS.open(encoding="utf-8-sig", newline="") as fh:
@@ -99,12 +103,15 @@ def main() -> int:
     print(f"claims {len(claims)} lakes {len(lakes)}")
 
     mask = np.zeros((h, w), dtype=np.uint8)
-    step = w / 9101
+    px = WIDTH / canvas[0]        # 1 世界像素 = 多少掩码 texel
+    w_int = W_INTERNAL_WORLD * px
+    w_nat = W_NATIONAL_WORLD * px
+    step = scale          # 世界像素 → 掩码 texel
 
     def owner_at(wx: float, wy: float) -> int:
-        tx = int(round(wx * scale))
-        ty = int(round(wy * scale))
-        if tx < 0 or ty < 0 or tx >= w or ty >= h:
+        tx = int(round(wx * id_scale))
+        ty = int(round(wy * id_scale))
+        if tx < 0 or ty < 0 or tx >= id_w or ty >= id_h:
             return -1
         pid = int(ids[ty, tx])
         if pid <= 0 or pid >= 1500:      # 0=海，1500+ = 湖
@@ -144,22 +151,22 @@ def main() -> int:
                 dx, dy = bx - ax, by - ay
                 L = (dx * dx + dy * dy) ** 0.5 or 1.0
                 nx, ny = -dy / L, dx / L
-                probe = 3.5 / step       # 世界坐标偏移 ≈3.5 texel
+                probe = 4.0              # 世界像素偏移（两侧各 4px）
                 nL = owner_at(mx + nx * probe, my + ny * probe)
                 nR = owner_at(mx - nx * probe, my - ny * probe)
                 if nL <= 0 or nR <= 0:
                     continue             # 水/海岸/无主：不画
                 if nL == nR:
-                    draw_seg(ax * scale, ay * scale, bx * scale, by * scale, W_INTERNAL, A_INTERNAL)
+                    draw_seg(ax * scale, ay * scale, bx * scale, by * scale, w_int, A_INTERNAL)
                 else:
-                    draw_seg(ax * scale, ay * scale, bx * scale, by * scale, W_NATIONAL, A_NATIONAL)
+                    draw_seg(ax * scale, ay * scale, bx * scale, by * scale, w_nat, A_NATIONAL)
                 segs += 1
 
     print(f"segments drawn {segs}  {time.time()-t0:.1f}s")
     buf = io.BytesIO()
     Image.fromarray(mask, "L").save(buf, format="PNG", optimize=True)
     raw = buf.getvalue()
-    (ASSETS / "parcel_border_mask_8192.png.bin").write_bytes(raw)
+    (ASSETS / f"parcel_border_mask_{WIDTH}.png.bin").write_bytes(raw)
     print(f"parcel_border_mask png={len(raw)/1e6:.2f} MB  alpha>0 px={int((mask>0).sum())}  "
           f"{time.time()-t0:.1f}s")
     return 0

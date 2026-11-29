@@ -156,6 +156,7 @@ public partial class MapView : Control
     private bool _showMountains = true;
     private readonly MapVectorLayer _vectors;
     private readonly Sprite2D _borders;
+    private MapParcelVectorLayer _parcelLines = null!;
     private readonly ShaderMaterial _borderMat;
     private readonly MapCityLayer _cities;
     private readonly MapFrameLayer _frame;
@@ -365,6 +366,11 @@ public partial class MapView : Control
         // 边界放在水系之下：河湖压在界线上，不会出现"界线把河盖没"
         _vectors.MoveChild(_borders, 0);
 
+        // 近看锐利叠加：矢量线（已按湖剪断）。远/中用烘焙掩码。
+        _parcelLines = new MapParcelVectorLayer { Data = _data };
+        _parcelLines.Build();
+        _world.AddChild(_parcelLines);
+
 
         // 放大用的矢量地块边界（在 shader 边界之上，避免位图阶梯）
 
@@ -539,7 +545,14 @@ public partial class MapView : Control
         _fillMat.SetShaderParameter("shade_strength", 0.15f * lod);
         var innerVis = Mathf.SmoothStep(0.32f, 0.78f, _zoom);   // 远看：地块线彻底不画
         // 推近到 0.95x 以上改由矢量层画（shader 线跟着位图阶梯走，放大会露齿）
-        _borderMat.SetShaderParameter("border_vis", _showInternal ? innerVis : 0f);
+        // 近看（≥1.15x）切矢量线：掩码是 8192 的，放大会软；矢量线在任何缩放下都是锐利的
+        var crisp = _zoom >= 1.15f;
+        _borderMat.SetShaderParameter("border_vis", (_showInternal && !crisp) ? innerVis : 0f);
+        if (_parcelLines != null)
+        {
+            _parcelLines.SetZoom(_zoom);
+            _parcelLines.Visible = _showInternal && crisp;
+        }
         _borderMat.SetShaderParameter("internal_width_px", Mathf.Lerp(0.8f, 1.6f, lod));
         _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride : Mathf.Lerp(2.2f, 2.8f, lod));
 

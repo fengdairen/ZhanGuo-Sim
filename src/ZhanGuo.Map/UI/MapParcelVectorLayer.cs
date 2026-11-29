@@ -19,7 +19,9 @@ public partial class MapParcelVectorLayer : Node2D
     public required MapData Data;
     public float Zoom = 1;
 
-    private readonly List<(Vector2[] Line, Rect2 Bounds)> _lines = new();
+    private readonly List<(Vector2[] Line, Rect2 Bounds)> _thin = new();
+    private readonly List<(Vector2[] Line, Rect2 Bounds)> _thick = new();
+    private Image? _national;
     private bool _built;
 
     private static readonly Color Ink = new(0.22f, 0.17f, 0.12f, 0.92f);
@@ -28,6 +30,10 @@ public partial class MapParcelVectorLayer : Node2D
     {
         if (_built) return;
         _built = true;
+
+        // 国界/地块线分级：拿烘焙好的国界掩码当"分类器"（1 texel 精度足够）
+        _national = new Image();
+        if (_national.Load("res://assets/map/parcel_national_8192.png.bin") != Error.Ok) _national = null;
 
         var lakes = new List<Vector2[]>();
         foreach (var l in Data.Lakes)
@@ -42,32 +48,55 @@ public partial class MapParcelVectorLayer : Node2D
         }
     }
 
-    /// <summary>把一圈点按"是否在湖里"切成若干段，湖内的段丢掉。</summary>
+    /// <summary>按"湖内剪断 + 国界/地块线分类"把一圈点切成若干段。</summary>
     private void AddClipped(Vector2[] ring, List<Vector2[]> lakes)
     {
-        var run = new List<Vector2>(ring.Length + 1);
+        var run = new List<Vector2>();
+        var runNational = false;
         void Flush()
         {
-            if (run.Count >= 2) Save(run);
+            if (run.Count >= 2)
+            {
+                var arr = run.ToArray();
+                (runNational ? _thick : _thin).Add((arr, Bounds(arr)));
+            }
             run.Clear();
         }
-        foreach (var pt in ring)
+        for (var i = 0; i < ring.Length; i++)
         {
+            var pt = ring[i];
             if (InsideAnyLake(pt, lakes))
             {
                 Flush();
                 continue;
             }
-            run.Add(pt);
+            var nxt = ring[(i + 1) % ring.Length];
+            var mid = (pt + nxt) * 0.5f;
+            var isNat = NearNational(mid);
+            if (run.Count > 0 && isNat != runNational) Flush();
+            runNational = isNat;
+            if (run.Count == 0) run.Add(pt);
+            run.Add(nxt);
         }
-        if (run.Count >= 2) Save(run);      // 闭合环：最后一段单独画，视觉上够用
+        Flush();
     }
 
-    private void Save(List<Vector2> pts)
+    /// <summary>中点附近 5×5 texel 内有没有"国界"标记。</summary>
+    private bool NearNational(Vector2 world)
     {
-        var p = pts.ToArray();
-        if (p.Length < 2) return;
-        _lines.Add((p, Bounds(p)));
+        if (_national == null) return false;
+        var s = _national.GetWidth() / Data.Meta.Canvas.X;
+        var cx = (int)(world.X * s);
+        var cy = (int)(world.Y * s);
+        for (var dy = -2; dy <= 2; dy++)
+        for (var dx = -2; dx <= 2; dx++)
+        {
+            var x = cx + dx;
+            var y = cy + dy;
+            if (x < 0 || y < 0 || x >= _national.GetWidth() || y >= _national.GetHeight()) continue;
+            if (_national.GetPixel(x, y).R > 0.5f) return true;
+        }
+        return false;
     }
 
     private static bool InsideAnyLake(Vector2 p, List<Vector2[]> lakes)
@@ -113,18 +142,25 @@ public partial class MapParcelVectorLayer : Node2D
 
     public override void _Draw()
     {
-        if (!Visible || _lines.Count == 0) return;
+        if (!Visible || (_thin.Count == 0 && _thick.Count == 0)) return;
 
         var inv = GetGlobalTransformWithCanvas().AffineInverse();
         var tl = inv * Vector2.Zero;
         var br = inv * GetViewportRect().Size;
         var view = new Rect2(tl, br - tl).Grow(12f / Mathf.Max(Zoom, 0.01f));
 
-        var width = Mathf.Max(2.2f / Mathf.Max(Zoom, 0.01f), 1.9f * Data.Meta.TexelWorld);
-        foreach (var (line, bounds) in _lines)
+        var z = Mathf.Max(Zoom, 0.01f);
+        var wThin = Mathf.Max(1.2f / z, 1.0f * Data.Meta.TexelWorld);
+        var wThick = Mathf.Max(2.2f / z, 1.7f * Data.Meta.TexelWorld);
+        foreach (var (line, bounds) in _thin)
         {
             if (!view.Intersects(bounds)) continue;
-            DrawPolyline(line, Ink, width, true);
+            DrawPolyline(line, Ink, wThin, true);
+        }
+        foreach (var (line, bounds) in _thick)
+        {
+            if (!view.Intersects(bounds)) continue;
+            DrawPolyline(line, Ink, wThick, true);
         }
     }
 }

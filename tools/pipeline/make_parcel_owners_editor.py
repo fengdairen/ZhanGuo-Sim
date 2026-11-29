@@ -69,6 +69,11 @@ HTML = r"""<!doctype html>
   <h1>地块归属</h1>
   <div class="sub" id="fileLine">载入中…</div>
   <div id="nations"></div>
+  <div class="row" style="align-items:center">
+    <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer">
+      <input type="checkbox" id="showNames"> 显示地块名
+    </label>
+  </div>
   <div class="row">
     <button id="btnReload">重新载入</button>
     <button id="btnSave" class="primary">保存</button>
@@ -88,6 +93,7 @@ const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
 const $ = id => document.getElementById(id);
 let W = 0, H = 0, dpr = 1;
 let claims = [], nations = [], owners = {}, sel = '', hover = null;
+let showNames = localStorage.getItem('po.showNames') === '1';
 let s = 0.12, ox = 0, oy = 0;
 let dragging = null;      // {mode:'paint'|'pan', x0,y0, moved}
 let dirty = false, saveTimer = null, lastPaint = null;
@@ -169,6 +175,25 @@ function draw(){
   g.globalAlpha = 1;
   g.lineWidth = 1; g.strokeStyle = 'rgba(60,40,20,.45)';
   for (const c of claims){ tracePath(g, c); g.stroke(); }
+
+  if (showNames){
+    g.font = '12px "Microsoft YaHei UI","PingFang SC",sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const c of claims){
+      const nm = (c.name || '').trim();
+      if (!nm) continue;
+      const b = c._bb;
+      const w = (b[2] - b[0]) * s, h = (b[3] - b[1]) * s;
+      if (w < 26 || h < 16) continue;               // 地块太小就不画，避免糊成一片
+      const x = c._anchor[0] * s + ox, y = c._anchor[1] * s + oy;
+      if (x < -40 || y < -20 || x > W + 40 || y > H + 20) continue;
+      g.lineWidth = 3; g.strokeStyle = 'rgba(251,246,234,.92)';
+      g.strokeText(nm, x, y);
+      g.fillStyle = '#2b2118';
+      g.fillText(nm, x, y);
+    }
+  }
+
   if (hover){
     tracePath(g, hover); g.lineWidth = 2.5; g.strokeStyle = '#8b2e2e'; g.stroke();
   }
@@ -248,7 +273,11 @@ async function load(){
     ]);
     claims = (b.claims || []).filter(c => c.ring && c.ring.length > 3)
       .sort((a, b2) => (b2.area || 0) - (a.area || 0));
-    for (const c of claims) c._bb = bbox(c.ring);
+    for (const c of claims){
+      c._bb = bbox(c.ring);
+      c._anchor = (c.seed && c.seed.length === 2) ? c.seed
+        : [(c._bb[0] + c._bb[2]) / 2, (c._bb[1] + c._bb[3]) / 2];
+    }
     nations = (n.nations || []).map(x => ({ id: x.id, name: x.name, color: x.color }));
     owners = o.owners || {};
     $('fileLine').textContent = '地块 ' + claims.length + ' · 已归属 ' + Object.keys(owners).length
@@ -312,6 +341,12 @@ window.addEventListener('keydown', e => {
 });
 $('btnSave').onclick = save;
 $('btnReload').onclick = () => { if (dirty && !confirm('有未保存修改，仍要重新载入？')) return; dirty = false; load(); };
+$('showNames').checked = showNames;
+$('showNames').onchange = e => {
+  showNames = !!e.target.checked;
+  localStorage.setItem('po.showNames', showNames ? '1' : '0');
+  draw();
+};
 
 function updateHover(c){
   const box = $('hover');

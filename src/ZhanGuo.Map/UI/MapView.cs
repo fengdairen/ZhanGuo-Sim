@@ -590,8 +590,8 @@ public partial class MapView : Control
         if (_hatch != null)
         {
             // 远看不要斜线：0.45x 以下完全隐藏，0.45→0.8 淡入
-            var hatchVis = Mathf.SmoothStep(0.45f, 0.8f, _zoom);
-            _hatch.Visible = _showHatch && hatchVis > 0.02f;
+            var hatchVis = Mathf.SmoothStep(0.55f, 1.45f, _zoom);   // 长渐变：0.55 起淡入，1.45 才全亮
+            _hatch.Visible = _showHatch && hatchVis > 0.005f;
             _hatch.Modulate = new Color(1, 1, 1, hatchVis);
         }
 

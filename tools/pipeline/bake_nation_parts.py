@@ -140,14 +140,23 @@ def main() -> int:
 
     out = []
     for (n, _), pids in parts.items():
-        total = sum(area_of(by_parcel[p]) for p in pids if p in by_parcel)
-        big = max((p for p in pids if p in by_parcel), key=lambda p: area_of(by_parcel[p]))
-        ax, ay = centroid(by_parcel[big])
-        if not inside(ax, ay, by_parcel[big]):
-            # 凹多边形质心可能在外部：退化为顶点平均
-            ring = by_parcel[big]
-            ax = sum(p[0] for p in ring) / len(ring)
-            ay = sum(p[1] for p in ring) / len(ring)
+        rings = [by_parcel[p] for p in pids if p in by_parcel]
+        if not rings:
+            continue
+        areas = [area_of(r) for r in rings]
+        total = sum(areas)
+        # 整片按面积加权质心：多块拼成的大国才"正"
+        cx = sum(a * centroid(r)[0] for a, r in zip(areas, rings)) / max(total, 1e-9)
+        cy = sum(a * centroid(r)[1] for a, r in zip(areas, rings)) / max(total, 1e-9)
+        if any(inside(cx, cy, r) for r in rings):
+            ax, ay = cx, cy
+        else:
+            # 质心落在凹处/片外：退到该片最大地块的质心，再退到顶点平均
+            big = max(range(len(rings)), key=lambda i: areas[i])
+            ax, ay = centroid(rings[big])
+            if not inside(ax, ay, rings[big]):
+                ax = sum(p[0] for p in rings[big]) / len(rings[big])
+                ay = sum(p[1] for p in rings[big]) / len(rings[big])
         out.append({
             "nation": n,
             "name": names.get(n, ""),

@@ -194,6 +194,7 @@ public partial class MapView : Control
     private readonly List<(CityGeo City, Label Label, int Index)> _labels = new();
     private readonly List<(CityGeo City, Label Label, int Index)> _yiLabels = new();
     private readonly List<(Vector2 Center, string Name, float Area, Label Label)> _nationLabels = new();
+    private float _maxPartArea = 1f;
     private bool _factionMode;
     private bool _showNationNames = true;
     private bool[] _cityShown = System.Array.Empty<bool>();
@@ -687,6 +688,7 @@ public partial class MapView : Control
             {
                 var maxA = 1f;
                 foreach (var p2 in _data.NationParts) maxA = Mathf.Max(maxA, p2.Area);
+                _maxPartArea = Mathf.Max(maxA, 1f);
                 foreach (var p2 in _data.NationParts)
                 {
                     var k = Mathf.Sqrt(Mathf.Max(p2.Area, 1f) / maxA);
@@ -739,10 +741,16 @@ public partial class MapView : Control
         foreach (var (center, _, area, label) in _nationLabels.OrderByDescending(x => x.Area))
         {
             var screen = WorldToScreen(center);
-            var visible = _showNationNames && nationAlpha > 0.03f && view.HasPoint(screen);
+            // 小片（飞地）晚出现：按绝对面积定门槛，大国/大块永远显示，
+            // 只有真正的小飞地才需要推近（用相对最大片会把整片大国也藏掉）
+            const float RefArea = 250000f;   // 世界像素²：≥ 这个面积的片任何缩放都显示
+            var k = Mathf.Sqrt(Mathf.Max(area, 1f) / RefArea);
+            var minZ = Mathf.Lerp(0.85f, 0.0f, Mathf.Min(k, 1f));
+            var ownAlpha = Mathf.SmoothStep(minZ, minZ + 0.18f, _zoom);
+            var visible = _showNationNames && nationAlpha * ownAlpha > 0.03f && view.HasPoint(screen);
             if (visible)
             {
-                label.Modulate = new Color(1, 1, 1, nationAlpha);
+                label.Modulate = new Color(1, 1, 1, nationAlpha * ownAlpha);
                 var size = label.GetCombinedMinimumSize();
                 var step = new Vector2(size.X * 0.55f + 6f, size.Y + 6f);
                 var pos = (Vector2?)null;

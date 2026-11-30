@@ -35,7 +35,7 @@ OWNERS = REPO / "src/ZhanGuo.Map/assets/map/parcel_owners.csv"  # 含 nation_ind
 NATIONS = REPO / "data/map/nations.json"
 LAKES = REPO / "data/map/vector/lakes_drawn.json"
 
-WIDTH = 16384
+WIDTH = 12288          # 1.3x 上限下每 texel ≈0.9 世界像素，够用且省显存
 SS = 3
 W_INTERNAL_WORLD = 1.2
 W_NATIONAL_WORLD = 6.0      # ×2.5
@@ -43,7 +43,7 @@ W_HALO_WORLD = 15.0         # ×2.5
 A_INTERNAL = 170
 A_NATIONAL = 255
 A_HALO = 95
-COLOR_WIDTH = 8192
+COLOR_WIDTH = 4096
 DARKEN = 0.58
 
 
@@ -234,13 +234,12 @@ def main() -> int:
 
     print(f"polylines drawn {drawn}  {time.time()-t0:.1f}s")
 
-    rgba = np.zeros((h, w, 4), dtype=np.uint8)
-    rgba[:, :, 0] = mask_in
-    rgba[:, :, 1] = mask_nat
-    rgba[:, :, 2] = mask_halo
-    rgba[:, :, 3] = 255
+    rgb = np.zeros((h, w, 3), dtype=np.uint8)
+    rgb[:, :, 0] = mask_in
+    rgb[:, :, 1] = mask_nat
+    rgb[:, :, 2] = mask_halo
     buf = io.BytesIO()
-    Image.fromarray(rgba, "RGBA").save(buf, format="PNG", optimize=True)
+    Image.fromarray(rgb, "RGB").save(buf, format="PNG", optimize=True)
     raw = buf.getvalue()
     (ASSETS / f"parcel_border_mask_{WIDTH}.png.bin").write_bytes(raw)
     print(f"border_mask png={len(raw)/1e6:.2f} MB  in={int((mask_in>0).sum())} "

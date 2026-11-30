@@ -286,7 +286,7 @@ public sealed class MapData
     /// <summary>国界颜色（RGB）：两侧国色各半再压暗，4096 宽。</summary>
     public Texture2D? LoadBorderColorTexture()
     {
-        var path = "res://assets/map/parcel_border_color_8192.png.bin";
+        var path = "res://assets/map/parcel_border_color_4096.png.bin";
         if (!Godot.FileAccess.FileExists(path)) return null;
         var image = DecodePng(path);
         if (image == null) return null;
@@ -299,7 +299,9 @@ public sealed class MapData
     public Texture2D? LoadBorderMaskTexture()
     {
         // 优先用 16384 的（2x 下每 texel ≈1.1 屏幕像素）；没有就退回 8192
-        var path = "res://assets/map/parcel_border_mask_16384.png.bin";
+        var path = "res://assets/map/parcel_border_mask_12288.png.bin";
+        if (!Godot.FileAccess.FileExists(path))
+            path = "res://assets/map/parcel_border_mask_16384.png.bin";
         if (!Godot.FileAccess.FileExists(path))
             path = "res://assets/map/parcel_border_mask_8192.png.bin";
         if (!Godot.FileAccess.FileExists(path)) return null;

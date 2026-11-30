@@ -9,7 +9,7 @@ namespace ZhanGuo.Map.UI;
 /// </summary>
 public partial class MapView : Control
 {
-    private const float MaxZoom = 2.0f;
+    private const float MaxZoom = 1.3f;
     private const int TopBar = 64;
     private const int RightPanel = 320;
 
@@ -683,13 +683,31 @@ public partial class MapView : Control
         }
         else
         {
-            var maxA = 1f;
-            foreach (var s2 in _data.NationSpots) maxA = Mathf.Max(maxA, s2.Area);
-            foreach (var s2 in _data.NationSpots)
+            if (_data.NationParts.Count > 0)
             {
-                var k = Mathf.Sqrt(Mathf.Max(s2.Area, 1f) / maxA);
-                var size = Mathf.RoundToInt(Mathf.Lerp(15f, 46f, k));
-                _nationLabels.Add((s2.Center, s2.Name, s2.Area, MakeLabel(s2.Name, size, NationNameColor, lishu)));
+                var maxA = 1f;
+                foreach (var p2 in _data.NationParts) maxA = Mathf.Max(maxA, p2.Area);
+                foreach (var p2 in _data.NationParts)
+                {
+                    var k = Mathf.Sqrt(Mathf.Max(p2.Area, 1f) / maxA);
+                    var size = Mathf.Lerp(13f, 44f, k);
+                    // 字号必须能塞进这块领土：按面积近似半径，要求字宽 ≤ 2r
+                    var r = Mathf.Sqrt(Mathf.Max(p2.Area, 1f) / Mathf.Pi);
+                    var fit = 2f * r * 0.85f / Mathf.Max(1, p2.Name.Length);
+                    size = Mathf.Clamp(Mathf.Min(size, fit), 9f, 44f);
+                    _nationLabels.Add((p2.Center, p2.Name, p2.Area, MakeLabel(p2.Name, Mathf.RoundToInt(size), NationNameColor, lishu)));
+                }
+            }
+            else
+            {
+                var maxA = 1f;
+                foreach (var s2 in _data.NationSpots) maxA = Mathf.Max(maxA, s2.Area);
+                foreach (var s2 in _data.NationSpots)
+                {
+                    var k = Mathf.Sqrt(Mathf.Max(s2.Area, 1f) / maxA);
+                    var size = Mathf.RoundToInt(Mathf.Lerp(15f, 46f, k));
+                    _nationLabels.Add((s2.Center, s2.Name, s2.Area, MakeLabel(s2.Name, size, NationNameColor, lishu)));
+                }
             }
         }
     }
@@ -717,7 +735,7 @@ public partial class MapView : Control
         // 国名先放：远看它最重要，城邑名要绕开它。
         // 缩放分级：z≈0.10 全显；到 0.55 开始淡出，1.0 完全让位给城邑名。
         // 小国挨在一起时会重叠，按面积从大到小放，放不下就上下左右挪。
-        var nationAlpha = 1f - Mathf.SmoothStep(0.55f, 1.0f, _zoom);
+        var nationAlpha = 1f - Mathf.SmoothStep(0.85f, 1.25f, _zoom);
         foreach (var (center, _, area, label) in _nationLabels.OrderByDescending(x => x.Area))
         {
             var screen = WorldToScreen(center);
@@ -751,7 +769,7 @@ public partial class MapView : Control
         foreach (var (city, label, index) in _labels)
         {
             var screen = WorldToScreen(city.Pos);
-            var visible = _showNames && view.HasPoint(screen) && _zoom >= 0.24f;
+            var visible = _showNames && view.HasPoint(screen) && _zoom >= 0.42f;
             if (visible)
             {
                 var pos = FindLabelPos(label, screen, placed);
@@ -767,7 +785,7 @@ public partial class MapView : Control
         }
 
         var yiShown = 0;
-        var showYi = _showNames && _zoom >= 0.45f;
+        var showYi = _showNames && _zoom >= 0.78f;
         foreach (var (city, label, index) in _yiLabels)
         {
             var screen = WorldToScreen(city.Pos);
@@ -787,7 +805,7 @@ public partial class MapView : Control
             SyncCity(index, visible);
         }
 
-        var showLakeNames = _showNames && _vectors.ShowLakes && _zoom >= 0.24f;
+        var showLakeNames = _showNames && _vectors.ShowLakes && _zoom >= 0.42f;
         foreach (var (lake, label) in _lakeNameLabels)
         {
             var visible = showLakeNames && view.HasPoint(WorldToScreen(lake.Center));

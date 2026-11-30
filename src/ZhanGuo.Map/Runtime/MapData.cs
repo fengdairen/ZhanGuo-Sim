@@ -45,6 +45,16 @@ public sealed class ParcelShape
     public List<Vector2[]> Holes = new();
 }
 
+/// <summary>国名分片：同国连通的一块领土（飞地各自成片）。</summary>
+public sealed class NationPart
+{
+    public int Nation;
+    public string Name = "";
+    public Vector2 Center;
+    public float Area;
+    public int Parcels;
+}
+
 public sealed class NationSpot
 {
     public int Index;
@@ -135,6 +145,36 @@ public sealed class MapData
     /// <summary>国名标注点位（按地块面积加权的质心，derive_parcel_owners.py 写）。</summary>
     public List<NationSpot> NationSpots { get; } = new();
 
+    public List<NationPart> NationParts { get; } = new();
+
+    /// <summary>读 nation_parts.json（按连通分片算的国名锚点）；文件缺失时为空。</summary>
+    private static List<NationPart> ReadNationParts()
+    {
+        var list = new List<NationPart>();
+        var path = "res://assets/map/nation_parts.json";
+        if (!Godot.FileAccess.FileExists(path)) return list;
+        using var f = Godot.FileAccess.Open(path, Godot.FileAccess.ModeFlags.Read);
+        if (f == null) return list;
+        var json = Godot.Json.ParseString(f.GetAsText());
+        if (json.VariantType != Godot.Variant.Type.Dictionary) return list;
+        var dict = json.AsGodotDictionary();
+        if (!dict.ContainsKey("parts")) return list;
+        foreach (var item in dict["parts"].AsGodotArray())
+        {
+            if (item.VariantType != Godot.Variant.Type.Dictionary) continue;
+            var d = item.AsGodotDictionary();
+            list.Add(new NationPart
+            {
+                Nation = (int)d.GetValueOrDefault("nation", 0),
+                Name = d.GetValueOrDefault("name", "").AsString(),
+                Center = new Vector2((float)d.GetValueOrDefault("x", 0.0), (float)d.GetValueOrDefault("y", 0.0)),
+                Area = (float)d.GetValueOrDefault("area", 0.0),
+                Parcels = (int)d.GetValueOrDefault("parcels", 0),
+            });
+        }
+        return list;
+    }
+
     /// <summary>势力表（factions.txt）+ 标注位置。</summary>
     public List<FactionInfo> Factions { get; } = new();
 
@@ -182,6 +222,7 @@ public sealed class MapData
         var owners = ReadOwners();
         var parcelNames = ReadParcelNames();
         var nationSpots = ReadNationSpots();
+        var nationParts = ReadNationParts();
         var parcelShapes = ReadParcelShapes();
         parcelShapes = parcelShapes;
         var sea = ReadSea();
@@ -196,7 +237,9 @@ public sealed class MapData
                  + $"nations={nations.Count} owned={CountOwned(owners)} sea={sea.Count} lakes={lakes.Count} "
                  + $"rivers={rivers.Count} coast={coasts.Count} cities={cities.Count} riverLabels={riverLabels.Count} "
                  + $"tribes={tribes.Count}");
-        return new MapData(meta, nations, owners, sea, lakes, rivers, coasts, cities, riverLabels, tribes, parcelNames, nationSpots, parcelShapes);
+        var data = new MapData(meta, nations, owners, sea, lakes, rivers, coasts, cities, riverLabels, tribes, parcelNames, nationSpots, parcelShapes);
+        data.NationParts.AddRange(nationParts);
+        return data;
     }
 
     private static int CountOwned(byte[] owners)

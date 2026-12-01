@@ -43,9 +43,10 @@ WIDTH = 12288          # 1.3x 上限下每 texel ≈0.9 世界像素，够用且
 SS = 3
 RIVER_TOL = 2.6        # 世界 px：边界线段到河心 < 河宽/2 + tol 才算"沿河"
 RIVER_PARALLEL = 0.57  # sin(35°)：边界方向与河方向夹角小于 35° 才算"沿河"
-BANK_LINE = True       # 沿河国界：在河岸（本国一侧）画一条细线，河心不画线
-BANK_OFFSET = 0.9      # 世界 px：从河缘再外推多少（要大于河带描边 0.75，否则压在河上）
-BANK_WIDTH = 1.5       # 世界 px：河岸国界线宽
+RIVER_MODE = 'internal'  # 沿河处理：all=国界也不画 / internal=只压掉同国地块线 / none=不处理
+BANK_LINE = False      # 河岸细线（1x 下基本被河带描边吞掉，默认关）
+BANK_OFFSET = 1.6      # 世界 px：从河缘再外推多少（要大于河带描边 0.75，否则压在河上）
+BANK_WIDTH = 2.6       # 世界 px：河岸国界线宽
 
 W_INTERNAL_WORLD = 1.2
 W_NATIONAL_WORLD = 6.0      # ×2.5
@@ -209,14 +210,19 @@ def offset_polyline(pts, side, dist):
 
 
 def main() -> int:
-    global BANK_LINE, BANK_OFFSET, RIVER_TOL
+    global BANK_LINE, BANK_OFFSET, RIVER_TOL, RIVER_MODE
     ap = argparse.ArgumentParser()
-    ap.add_argument('--no-river', action='store_true', help='关掉沿河判定（回到旧观感：线画在河心）')
+    ap.add_argument('--river-mode', choices=['all', 'internal', 'none'], default=RIVER_MODE)
+    ap.add_argument('--bank', action='store_true')
+    ap.add_argument('--no-river', action='store_true')
     ap.add_argument('--bank-offset', type=float, default=BANK_OFFSET)
     ap.add_argument('--no-bank', action='store_true')
     args = ap.parse_args()
-    if args.no_river:
+    RIVER_MODE = 'none' if args.no_river else args.river_mode
+    if RIVER_MODE == 'none':
         RIVER_TOL = -1e9
+    if args.bank:
+        BANK_LINE = True
     if args.no_bank:
         BANK_LINE = False
     BANK_OFFSET = args.bank_offset
@@ -326,6 +332,84 @@ def main() -> int:
         np.maximum(sub, small, out=sub)
 
     riv_idx = RiverIndex(load_rivers())
+
+    def stamp_banks():
+        """沿河国界：直接从**河中心线**向两侧各偏一条，保证两岸都有、线宽均匀。
+
+        不沿地块 ring 走——ring 是 RDP 简化过的（离河心最多 2.5 px），偏移量会忽大忽小，
+        而且只有一侧的 ring 覆盖到那段河时才会画，才会出现"一岸有一岸没有"。
+        """
+        n_runs = n_drawn = 0
+        n_vert = n_nat = n_short = 0
+        tot_len = 0.0
+        for r in load_rivers():
+            pts = r["pts"]
+            ww_r = r["width"]
+            n = len(pts)
+            if n < 2:
+                continue
+            cls = []
+            own_pairs = []
+            for i in range(n):
+                x, y = pts[i]
+                if i == 0:
+                    dx, dy = pts[1][0] - x, pts[1][1] - y
+                elif i == n - 1:
+                    dx, dy = x - pts[-2][0], y - pts[-2][1]
+                else:
+                    dx, dy = pts[i + 1][0] - pts[i - 1][0], pts[i + 1][1] - pts[i - 1][1]
+                L = (dx * dx + dy * dy) ** 0.5 or 1.0
+                nx, ny = -dy / L, dx / L
+                d = ww_r * 0.5 + 1.5
+                nL = owner_at(x + nx * d, y + ny * d)
+                nR = owner_at(x - nx * d, y - ny * d)
+                own_pairs.append((nL, nR))
+                n_vert += 1
+                if nL == -2 or nR == -2 or (nL <= 0 and nR <= 0):
+                    cls.append(None)
+                elif nL == nR:
+                    cls.append("in")
+                else:
+                    cls.append("nat")
+                    n_nat += 1
+            i = 0
+            while i < n:
+                if cls[i] != "nat":
+                    i += 1
+                    continue
+                j = i
+                while j + 1 < n and cls[j + 1] == "nat":
+                    j += 1
+                seg = pts[i:j + 1]
+                length = sum(((seg[k + 1][0] - seg[k][0]) ** 2 +
+                              (seg[k + 1][1] - seg[k][1]) ** 2) ** 0.5 for k in range(len(seg) - 1))
+                if len(seg) < 2 or length < 8.0:
+                    n_short += 1
+                if len(seg) >= 2 and length >= 8.0:
+                    n_runs += 1
+                    tot_len += length
+                    off = (ww_r * 0.5 + BANK_OFFSET) * scale
+                    w_bank = max(1.0, BANK_WIDTH * scale)
+                    nL, nR = own_pairs[(i + j) // 2]
+                    a_ok = 0 < nL < 256
+                    b_ok = 0 < nR < 256
+                    rgb = None
+                    if a_ok or b_ok:
+                        col = (palette[nL if a_ok else nR] +
+                               palette[nR if b_ok else nL]) * 0.5 * DARKEN
+                        rgb = tuple(int(max(0, min(1, v)) * 255) for v in col)
+                    for side in (1, -1):
+                        line = offset_polyline([(x * scale, y * scale) for x, y in seg], side, off)
+                        stamp(mask_nat, line, w_bank, A_NATIONAL)
+                        n_drawn += 1
+                        if rgb is not None:
+                            color_dr.line([(x * cscale, y * cscale) for x, y in line],
+                                          fill=rgb, width=max(1, int(round(4.0 * px_c))),
+                                          joint="curve")
+                i = j + 1
+        print(f"bank classify: verts {n_vert} nat {n_nat} runs {n_runs} short {n_short} total_len_world {tot_len:.0f}")
+        return n_runs, n_drawn
+
     drawn = 0
     suppressed = 0
     banks = 0
@@ -385,25 +469,9 @@ def main() -> int:
                 seg = [(ring[k][0], ring[k][1]) for k in range(i, min(j + 2, n))]
                 pts = [(x * scale, y * scale) for x, y in seg]
                 if len(pts) >= 2:
-                    if on_river:
-                        # A 方案：河心不画线，河边当边界
+                    if on_river and not (RIVER_MODE == 'internal' and cls[i] == 'nat'):
+                        # 河心不画线（国界是否也压掉由 RIVER_MODE 决定）
                         suppressed += 1
-                        if BANK_LINE and cls[i] == "nat":
-                            rw = max(v for v in riv[i:j + 1] if v is not None)
-                            side = rside[i]
-                            off = offset_polyline(pts, side, (rw * 0.5 + BANK_OFFSET) * scale)
-                            stamp(mask_nat, off, max(1.0, BANK_WIDTH * scale), A_NATIONAL)
-                            banks += 1
-                            nL, nR = near[i]
-                            a_ok = 0 < nL < 256
-                            b_ok = 0 < nR < 256
-                            if a_ok or b_ok:
-                                col = (palette[nL if a_ok else nR] +
-                                       palette[nR if b_ok else nL]) * 0.5 * DARKEN
-                                rgb = tuple(int(max(0, min(1, v)) * 255) for v in col)
-                                seq = [(x * cscale, y * cscale) for x, y in off]
-                                color_dr.line(seq, fill=rgb,
-                                              width=max(1, int(round(4.0 * px_c))), joint="curve")
                     elif cls[i] == "nat":
                         stamp(mask_nat, pts, w_nat, A_NATIONAL)
                         stamp(mask_halo, pts, w_halo, A_HALO)
@@ -422,6 +490,10 @@ def main() -> int:
                     drawn += 1
                 i = j + 1
 
+    if BANK_LINE:
+        n_runs, n_lines = stamp_banks()
+        banks = n_lines
+        print(f"river bank runs {n_runs}  lines {n_lines}")
     print(f"polylines drawn {drawn}  river-suppressed {suppressed}  bank-lines {banks}  "
           f"{time.time()-t0:.1f}s")
 

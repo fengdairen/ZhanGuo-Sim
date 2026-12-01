@@ -157,8 +157,8 @@ def main() -> int:
             return -1
         pid = int(ids[ty, tx])
         if pid <= 0 or pid >= 1500:
-            return 0
-        return int(lut[pid])
+            return -2          # 水/湖：不画陆地国界
+        return int(lut[pid])   # 0 = 陆地无主（野地）
 
     def stamp(target: np.ndarray, pts: list[tuple[float, float]], width: float, alpha: int):
         xs = [p[0] for p in pts]
@@ -200,12 +200,14 @@ def main() -> int:
                 nL = owner_at(mx + nx * 4.0, my + ny * 4.0)
                 nR = owner_at(mx - nx * 4.0, my - ny * 4.0)
                 near.append((nL, nR))
-                if nL <= 0 or nR <= 0:
-                    cls.append(None)
-                elif nL == nR:
-                    cls.append("in")
+                if nL == -2 and nR == -2:
+                    cls.append(None)                 # 两侧都是水：不画
+                elif nL == -2 or nR == -2:
+                    cls.append(None)                 # 江河湖海岸：交给海岸线/水系
+                elif nL == nR and nL > 0:
+                    cls.append("in")                 # 同国：地块线
                 else:
-                    cls.append("nat")
+                    cls.append("nat")                # 异国，或一侧是无主野地：国界
             i = 0
             while i < n:
                 if cls[i] is None:
@@ -220,8 +222,11 @@ def main() -> int:
                         stamp(mask_nat, pts, w_nat, A_NATIONAL)
                         stamp(mask_halo, pts, w_halo, A_HALO)
                         nL, nR = near[i]
-                        if 0 < nL < 256 and 0 < nR < 256:
-                            c = (palette[nL] + palette[nR]) * 0.5 * DARKEN
+                        a_ok = 0 < nL < 256
+                        b_ok = 0 < nR < 256
+                        if a_ok or b_ok:
+                            c = (palette[nL if a_ok else nR] +
+                                 palette[nR if b_ok else nL]) * 0.5 * DARKEN
                             rgb = tuple(int(max(0, min(1, v)) * 255) for v in c)
                             seq = [(x * cscale, y * cscale) for x, y in
                                    [(ring[k][0], ring[k][1]) for k in range(i, min(j + 2, n))]]

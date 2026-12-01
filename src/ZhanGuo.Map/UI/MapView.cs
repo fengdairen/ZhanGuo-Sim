@@ -740,7 +740,7 @@ public partial class MapView : Control
         // 缩放分级：z≈0.10 全显；到 0.55 开始淡出，1.0 完全让位给城邑名。
         // 小国挨在一起时会重叠，按面积从大到小放，放不下就上下左右挪。
         // 只有一条曲线：远看实、推近逐渐让位给城邑名（实 → 虚）
-        var nationAlpha = 1f - Mathf.SmoothStep(0.95f, 1.3f, _zoom);
+        var nationAlpha = 1f - Mathf.SmoothStep(0.45f, 0.62f, _zoom);
         foreach (var (center, _, area, label) in _nationLabels.OrderByDescending(x => x.Area))
         {
             var screen = WorldToScreen(center);

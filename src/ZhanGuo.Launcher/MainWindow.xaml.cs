@@ -334,7 +334,7 @@ public partial class MainWindow : Window
             // 顺序不能错：边界掩码要读 derive 写出的 assets 归属表/国色，
             // 所以必须是 ID → 距离场 → 归属 → 边界
             foreach (var name in new[] { "只重建 ID 图 + 一地一色", "只重建距离场（含 G1'）",
-                                         "同步归属到运行时（控制台 → 游戏）", "重建边界掩码", "重建山地斜线" })
+                                         "同步归属到运行时（控制台 → 游戏）", "重建国名锚点", "重建边界掩码", "重建山地斜线" })
             {
                 await RunAsync(FindAction(name), null);
                 RefreshBoard();

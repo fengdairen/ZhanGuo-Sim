@@ -145,6 +145,35 @@ def main() -> int:
     t3 = time.time()
     d = np.sqrt(h, out=h)
     np.minimum(d, MAX_D, out=d)
+
+    # ---- 2.7) 河道带：距离场饱和（宽度要盖住填充阴影 shade_width）----
+    # 河的"边界"是两侧各自的地块环，而两环并不重合（一侧河心线、一侧 RDP 面环）。
+    # 填充的内侧阴影按 d 画（shade_width≈14 世界 px），于是同一段河两岸的暗带
+    # 宽度不同——看起来就是"一岸有描边、一岸没有、还脱节"。
+    # 河上不该有地块阴影：把河道带（河宽 + 32 世界 px）的 d 直接饱和到 MAX_D。
+    river_band = None
+    seg_path = REPO / "data/map/rivers/river_segments.json"
+    wid_path = REPO / "data/map/vector/rivers_w.json"
+    if seg_path.exists() and wid_path.exists():
+        from PIL import ImageDraw
+        segs_r = json.loads(seg_path.read_text(encoding="utf-8"))["segments"]
+        widths = json.loads(wid_path.read_text(encoding="utf-8"))
+        by_first = {(round(a[1], 1), round(a[2], 1)): float(a[0]) for a in widths if len(a) >= 3}
+        band_img = Image.new("L", (W, H), 0)
+        bdr = ImageDraw.Draw(band_img)
+        for sg in segs_r:
+            pts = [(float(x), float(y)) for x, y in sg["pts"]]
+            if len(pts) < 2:
+                continue
+            ww = by_first.get((round(pts[0][0], 1), round(pts[0][1], 1)), 3.0)
+            bdr.line([(x * scale, y * scale) for x, y in pts], fill=255,
+                     width=max(1, int(round((ww + 32.0) * scale))), joint="curve")
+        river_band = np.asarray(band_img) > 0
+        if river_band.shape == d.shape:
+            d[river_band] = MAX_D
+            print(f"river band saturated {int(river_band.sum())/1e6:.2f} Mpx")
+        else:
+            river_band = None
     enc = np.rint(255.0 * np.sqrt(d / MAX_D)).astype(np.uint8)
     dec = MAX_D * (enc.astype(np.float32) / 255.0) ** 2
     err = np.abs(dec - d)
@@ -152,16 +181,18 @@ def main() -> int:
     mean_err = float(err.mean())
     print(f"encode {time.time()-t3:.1f}s  max_err={max_err:.3f} texel  mean_err={mean_err:.3f}")
 
-    # ---- G1'：d==0 ↔ 边缘 ----
-    near = d <= 0.5
-    inter = int((near & edge).sum())
-    union = int((near | edge).sum())
+    # ---- G1'：d==0 ↔ 边缘（河道带不计）----
+    keep = ~river_band if river_band is not None else np.ones_like(edge)
+    near = (d <= 0.5) & keep
+    e2 = edge & keep
+    inter = int((near & e2).sum())
+    union = int((near | e2).sum())
     iou = inter / union if union else 1.0
     # 矢量细化之后，d 是"到真实多边形的距离"，与光栅阶梯边最多差半个像元，
     # 所以门禁改为：每个光栅边像素处的 d 都必须 ≤1 texel（覆盖率 ≥99%），
     # IoU 仅作参考。
-    cover = float((d[edge] <= 1.0).mean()) if edge.any() else 1.0
-    print(f"G1' IoU(d<=0.5 vs edge) = {iou:.4f}  edge cover(d<=1.0) = {cover:.4f}")
+    cover = float((d[e2] <= 1.0).mean()) if e2.any() else 1.0
+    print(f"G1' IoU(d<=0.5 vs edge) = {iou:.4f}  edge cover(d<=1.0) = {cover:.4f}  (river band excluded)")
 
     # ---- 产物 ----
     ASSETS.mkdir(parents=True, exist_ok=True)

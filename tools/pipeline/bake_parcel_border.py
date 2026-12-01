@@ -41,8 +41,8 @@ RIVER_W = REPO / "data/map/vector/rivers_w.json"
 
 WIDTH = 12288          # 1.3x 上限下每 texel ≈0.9 世界像素，够用且省显存
 SS = 3
-RIVER_TOL = 2.6        # 世界 px：边界线段到河心 < 河宽/2 + tol 才算"沿河"
-RIVER_PARALLEL = 0.57  # sin(35°)：边界方向与河方向夹角小于 35° 才算"沿河"
+RIVER_TOL = 9.0        # 世界 px：环的"沿河"判定半径——要盖住 15 px 晕边与面环偏移
+RIVER_PARALLEL = 0.77  # sin(50°)：边界方向与河方向夹角小于 50° 才算"沿河"（面环 RDP 后会更歪）
 RIVER_MODE = 'center'  # center=河带整段抹掉+国界改从河心线画 / internal=只压同国线 / all=国界也不画 / none=不处理
 BANK_OFFSET = 1.6      # 世界 px：从河缘再外推多少（要大于河带描边 0.75，否则压在河上）
 BANK_WIDTH = 2.6       # 世界 px：河岸国界线宽
@@ -373,6 +373,23 @@ def main() -> int:
             cdr.line([(x * cscale, y * cscale) for x, y in pts], fill=255,
                      width=max(1, int(round(pad * cscale))), joint="curve")
         return np.asarray(img) > 0, np.asarray(cimg) > 0
+
+    def build_halo_band():
+        """晕边专用带：15 px 晕边 + 面环最大偏移 2.5 px，比河道带宽得多。
+
+        ring 画的国界晕边会从河道带（河宽+4）外面漏出来，一侧一道 5 px 灰带——
+        就是"一岸有一岸无"。晕边单独用更宽的带擦掉，再由 paint_river_borders 从
+        河心线重画。
+        """
+        img = Image.new("L", (w, h), 0)
+        dr = ImageDraw.Draw(img)
+        for r in load_rivers():
+            pts = r["pts"]
+            if len(pts) < 2:
+                continue
+            dr.line([(x * scale, y * scale) for x, y in pts], fill=255,
+                    width=max(1, int(round((r["width"] + 18.0) * scale))), joint="curve")
+        return np.asarray(img) > 0
 
     def paint_river_borders():
         """沿河国界：**从河心线**画核心+晕边（偏移 0），两岸天然对称。"""

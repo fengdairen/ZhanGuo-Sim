@@ -146,6 +146,39 @@ public partial class MapView : Control
         }
         """;
 
+    /// <summary>河流像素渲染：距离场画带子，宽度来自 256×1 LUT，线宽按屏幕像素恒定。</summary>
+    private const string RiverPixelShader = """
+        shader_type canvas_item;
+        render_mode unshaded;
+
+        uniform sampler2D river_dist : filter_linear, repeat_disable;
+        uniform sampler2D river_nearest : filter_nearest, repeat_disable;
+        uniform sampler2D river_width : filter_nearest, repeat_disable;
+        uniform float texel_world = 1.111;
+        uniform float zoom = 1.0;
+        uniform vec3 fill_color = vec3(0.243, 0.486, 0.651);
+        uniform vec3 case_color = vec3(0.478, 0.353, 0.227);
+        uniform float alpha = 0.95;
+
+        void fragment() {
+            float nid = floor(texture(river_nearest, UV).r * 255.0 + 0.5);
+            if (nid < 1.0 || nid > 182.0) discard;
+            float wpx = texture(river_width, vec2((nid + 0.5) / 256.0, 0.5)).r * 255.0 / 16.0;
+            float e = texture(river_dist, UV).r;
+            float d = e * e * 32.0 * texel_world;          // 世界 px
+            float halfw = max(wpx * 0.5, 0.55 / zoom);     // 屏幕最细 ~1.1 px
+            float aa = max(0.6 / zoom, texel_world * 0.8);
+            float lod = smoothstep(0.30, 0.85, zoom);
+            float case_px = mix(0.55, 1.5, lod);           // 远看描边几乎不收边
+            float outer = halfw + case_px / zoom;
+            if (d > outer + aa) discard;
+            float t = smoothstep(halfw - aa * 0.6, halfw + aa * 0.6, d);
+            vec3 col = mix(fill_color, case_color, t);
+            float a = alpha * (1.0 - smoothstep(outer - aa, outer + aa * 0.2, d));
+            COLOR = vec4(col, a);
+        }
+        """;
+
     private const string BorderShader = """
         shader_type canvas_item;
         render_mode unshaded;
@@ -175,6 +208,11 @@ public partial class MapView : Control
     private readonly CanvasLayer _uiLayer;
     private readonly MapSeaLayer _sea;
     private readonly Sprite2D _fill;
+    /// <summary>false 时退回矢量河（A/B 对照用：--vector-rivers）。</summary>
+    public static bool UsePixelRivers = true;
+    private Sprite2D? _riverPixels;
+    private ShaderMaterial? _riverPixelMat;
+    private bool _showPixelRivers = true;
     private readonly ShaderMaterial _fillMat;
     private Sprite2D? _mountains;
     private Sprite2D? _hatch;
@@ -344,6 +382,27 @@ public partial class MapView : Control
         _world.AddChild(_fill);
         _fillTextureId = parcelTexture.GetInstanceId();
 
+        var (riverIdTex, riverDistTex, riverNearTex, riverWidthTex) = _data.LoadRiverPixelTextures();
+        if (UsePixelRivers && riverIdTex != null && riverDistTex != null && riverNearTex != null && riverWidthTex != null)
+        {
+            _riverPixelMat = new ShaderMaterial { Shader = new Shader { Code = RiverPixelShader } };
+            _riverPixelMat.SetShaderParameter("river_dist", riverDistTex);
+            _riverPixelMat.SetShaderParameter("river_nearest", riverNearTex);
+            _riverPixelMat.SetShaderParameter("river_width", riverWidthTex);
+            _riverPixelMat.SetShaderParameter("texel_world", _data.Meta.TexelWorld);
+            _riverPixelMat.SetShaderParameter("zoom", 1.0f);
+            _riverPixels = new Sprite2D
+            {
+                Texture = MakeWhiteTexture(),
+                Centered = false,
+                TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
+                TextureRepeat = CanvasItem.TextureRepeatEnum.Disabled,
+                Material = _riverPixelMat,
+                Scale = _data.Meta.Canvas,
+            };
+            _world.AddChild(_riverPixels);
+        }
+
         var mountTexture = _data.LoadMountains();
         if (mountTexture != null)
         {
@@ -379,6 +438,7 @@ public partial class MapView : Control
         _vectors = new MapVectorLayer { Data = _data };
         _world.AddChild(_vectors);
         _vectors.RefreshVisibility();   // 先建子层，国界 pass 才能插在河与海岸之间
+        if (_riverPixels != null) _vectors.ShowRivers = false;   // 已有像素河，别叠着画
 
         _borderMat = new ShaderMaterial { Shader = new Shader { Code = BorderShader } };
         _borderMat.SetShaderParameter("parcel_map", parcelTexture);
@@ -575,6 +635,7 @@ public partial class MapView : Control
             if (_bench) _borderMs += (Time.GetTicksUsec() - t) / 1000.0;
         }
 
+        if (_riverPixelMat != null) _riverPixelMat.SetShaderParameter("zoom", Mathf.Max(_zoom, 0.05f));
         if (_zoomLabel != null) _zoomLabel.Text = $"{_zoom:0.00}x";
         _fillMat.SetShaderParameter("fast_fill", _zoom >= 0.6f);
 
@@ -1162,7 +1223,7 @@ public partial class MapView : Control
         rv.AddChild(Legend("邑", Color.FromHtml("#6b5a43")));
         rv.AddChild(Ui.Sep());
         rv.AddChild(Ui.Label("图层", 13, Palette.Muted));
-        rv.AddChild(Toggle("河流", true, v => { _vectors.ShowRivers = v; _vectors.RefreshVisibility(); }));
+        rv.AddChild(Toggle("河流", true, v => { _showPixelRivers = v; if (_riverPixels != null) _riverPixels.Visible = v; _vectors.ShowRivers = v && _riverPixels == null; _vectors.RefreshVisibility(); }));
         rv.AddChild(Toggle("湖泊", true, v => { _vectors.ShowLakes = v; _vectors.RefreshVisibility(); }));
         rv.AddChild(Toggle("海岸", true, v => { _vectors.ShowCoasts = v; _vectors.RefreshVisibility(); }));
         rv.AddChild(Toggle("城邑点", true, v => { _cities.Visible = v; }));

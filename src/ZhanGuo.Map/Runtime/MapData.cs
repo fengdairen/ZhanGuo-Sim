@@ -270,9 +270,28 @@ public sealed class MapData
         return texture;
     }
 
-    /// <summary>山地斜线掩码（R8）：EU4 风格粗斜线，只覆盖 mountain 地块。</summary>
-    public Texture2D? LoadTerrainHatchTexture()
+    /// <summary>河流像素渲染用：水图 id / 距离场 / 最近河号 / 宽度 LUT（后三张由 bake_river_pixels.py 烘）。</summary>
+    public (Texture2D? Id, Texture2D? Dist, Texture2D? Nearest, Texture2D? Width) LoadRiverPixelTextures()
     {
+        Texture2D? Load(string rel)
+        {
+            var path = "res://assets/map/" + rel;
+            if (!Godot.FileAccess.FileExists(path)) return null;
+            var image = DecodePng(path);
+            if (image == null) return null;
+            if (image.GetFormat() != Image.Format.R8) image.Convert(Image.Format.R8);
+            var tex = ImageTexture.CreateFromImage(image);
+            image.Dispose();
+            return tex;
+        }
+        return (Load("water_id_8192.png.bin"),
+                Load("river_dist_8192.png.bin"),
+                Load("river_nearest_8192.png.bin"),
+                Load("river_width_256.png.bin"));
+    }
+
+    /// <summary>山地斜线掩码（R8）：EU4 风格粗斜线，只覆盖 mountain 地块。</summary>
+    public Texture2D? LoadTerrainHatchTexture()    {
         var path = "res://assets/map/parcel_terrain_hatch_8192.png.bin";
         if (!Godot.FileAccess.FileExists(path)) return null;
         var image = DecodePng(path);

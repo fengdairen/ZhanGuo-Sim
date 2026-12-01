@@ -45,6 +45,8 @@
   <button id="tLine" title="点 A 再点 B，用正交阶梯连起来（修断口用）">连线</button>
   <span class="k">画</span><select id="idSel"></select>
   <span class="k">id</span><b id="curId">—</b>
+  <span id="sw" style="display:inline-block;width:12px;height:12px;border:1px solid #6b5a44;border-radius:2px;vertical-align:-1px"></span>
+  <button id="bMode" title="河号：每条河一个颜色（修断口用）；水量：按宽度分深浅（看观感用）">配色：河号</button>
   <span style="flex:1"></span>
   <button id="bPrev" title="Shift+Enter">上一处</button>
   <button id="bNext" title="Enter">下一处（Enter）</button>
@@ -77,14 +79,26 @@ let lastBatch = null;             // 上一次保存的反向补丁（撤销用�
 let pending = null, lastSaved = '';
 const done = new Set(JSON.parse(localStorage.getItem('water.done') || '[]'));
 let LUT = new Uint32Array(256);
+let colorMode = 'id';          // id = 每条河一个色（修断口用）；water = 按水量深浅
 
+function hslToRgb(h,s,l){
+  const f=(n)=>{const k=(n+h*12)%12;const a=s*Math.min(l,1-l);
+    return l-a*Math.max(-1,Math.min(k-3,Math.min(9-k,1)));};
+  return [Math.round(f(0)*255),Math.round(f(8)*255),Math.round(f(4)*255)];
+}
 function buildLUT(){
   const put=(i,r,g,b)=>LUT[i]=(255<<24)|(b<<16)|(g<<8)|r;
   put(0,242,230,207);
   const blue={1:[150,200,230],2:[105,175,220],3:[60,145,200],4:[30,105,170],5:[15,65,130]};
   for(let i=1;i<=182;i++){
-    const w=(meta[i]&&+meta[i].water)||3, c=blue[w]||blue[3];
-    put(i,c[0],c[1],c[2]);
+    if(colorMode==='id'){
+      // 黄金角散列：相邻河号颜色差得远，汇流点一眼能分清
+      const c=hslToRgb((i*0.61803398875)%1, 0.62, (i===curId)?0.42:0.58);
+      put(i,c[0],c[1],c[2]);
+    }else{
+      const w=(meta[i]&&+meta[i].water)||3, c=blue[w]||blue[3];
+      put(i,c[0],c[1],c[2]);
+    }
   }
   for(let i=183;i<=213;i++) put(i,150,205,225);
   for(let i=214;i<256;i++) put(i,110,78,45);
@@ -140,12 +154,19 @@ function draw(){
 }
 
 let mouseWorld=null;
+function paintSwatch(){
+  const v=LUT[curId]||0;
+  const r=v&255, g=(v>>8)&255, b=(v>>16)&255;
+  const el=document.getElementById('sw');
+  if(el) el.style.background=`rgb(${r},${g},${b})`;
+}
 function drawStatus(){
   document.getElementById('sPos').textContent = mouseWorld?`像素 x ${Math.round(mouseWorld[0])} y ${Math.round(mouseWorld[1])}`:'—';
   document.getElementById('sZoom').textContent = `缩放 ${view.scale.toFixed(1)}×`;
   document.getElementById('sEdit').textContent = edits.size?`未保存 ${edits.size} 像素`:'未改';
   document.getElementById('sSaved').textContent = lastSaved?`已存 ${lastSaved}`:'—';
   document.getElementById('curId').textContent = curId;
+  paintSwatch();
 }
 
 function setPixel(x,y,v){
@@ -214,10 +235,16 @@ function goBreak(i){
   bi=(i+breaks.length)%breaks.length;
   const b=breaks[bi];
   if(b.river && meta[b.river]){ curId=b.river; document.getElementById('idSel').value=String(curId); }
+  // 落点那个像素现在是哪条河的？（就是抢了断口的那条）
+  const px=Math.round(b.rx), py=Math.round(b.ry);
+  b.thief = (px>=0&&py>=0&&px<W&&py<H) ? ids[py*W+px] : 0;
+  buildLUT();
   view.scale=JUMP_SCALE;
   view.tx=cv.width/2-b.rx*view.scale; view.ty=cv.height/2-b.ry*view.scale;
   renderList(); draw();
-  toast(`${bi+1}/${breaks.length} · ${b.kind==='gap'?'断口':'悬空'} · ${b.name||('河 '+b.river)} · 差 ${b.d??'?'} texel`);
+  const tn = (b.thief && b.thief!==b.river)
+    ? ` · 抢像素：${b.thief} ${((meta[b.thief]||{}).name)||''}` : '';
+  toast(`${bi+1}/${breaks.length} · ${b.kind==='gap'?'断口':'悬空'} · ${b.name||('河 '+b.river)} · 差 ${b.d??'?'} texel${tn}`);
 }
 
 function renderList(){
@@ -309,6 +336,7 @@ cv.addEventListener('pointerdown',e=>{
     const x=Math.floor(wx),y=Math.floor(wy);
     if(x>=0&&y>=0&&x<W&&y<H){
       curId=ids[y*W+x]; document.getElementById('idSel').value=String(curId);
+      buildLUT(); draw();
       toast('取到 id '+curId+' '+(meta[curId]?meta[curId].name:'')); drawStatus();
     }
     return;
@@ -354,7 +382,12 @@ document.getElementById('bUndo').onclick=undoLast;
 document.getElementById('bNext').onclick=()=>goBreak(bi+1);
 document.getElementById('bPrev').onclick=()=>goBreak(bi-1);
 document.getElementById('idSel').onchange=e=>{
-  curId=+e.target.value; e.target.blur(); drawStatus();
+  curId=+e.target.value; e.target.blur(); buildLUT(); draw(); drawStatus();
+};
+document.getElementById('bMode').onclick=()=>{
+  colorMode = colorMode==='id' ? 'water' : 'id';
+  document.getElementById('bMode').textContent = colorMode==='id' ? '配色：河号' : '配色：水量';
+  buildLUT(); draw();
 };
 for(const [id,t] of [['tPaint','paint'],['tErase','erase'],['tPick','pick'],['tLine','line']]){
   document.getElementById(id).onclick=()=>{

@@ -137,6 +137,7 @@ WATER_ID = ROOT / "src/ZhanGuo.Map/assets/map/water_id_8192.png.bin"
 WATER_BAK = ROOT / "data" / "map" / "water" / "_backup"
 WATER_BREAKS = ROOT / "data" / "map" / "water" / "water_breaks.json"
 WATER_LOG = ROOT / "data" / "map" / "water" / "water_edits.jsonl"
+WATER_PROGRESS = ROOT / "data" / "map" / "water" / "water_progress.json"
 NATIONS = ROOT / "data" / "map" / "nations.json"
 BORDERS_BACKUP = ROOT / "data" / "map" / "_editor" / "_backup"
 OWNERSHIP = ROOT / "data" / "map" / "ownership.csv"
@@ -355,9 +356,13 @@ class Handler(SimpleHTTPRequestHandler):
                 from PIL import Image
                 if not WATER_ID.exists():
                     return self._json({"error": "water_id 不存在，先跑 bake_water_id.py"}, 404)
-                im = Image.open(WATER_ID).convert("L")
-                return self._raw(im.tobytes(), "application/octet-stream",
-                                 {"X-W": im.size[0], "X-H": im.size[1]})
+                # 必须 with 关掉句柄：Windows 上它会把 water_id 锁住，保存时 os.replace 报 WinError 32
+                with Image.open(WATER_ID) as src:
+                    im = src.convert("L")
+                    size = im.size
+                    data = im.tobytes()
+                return self._raw(data, "application/octet-stream",
+                                 {"X-W": size[0], "X-H": size[1]})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/water/meta"):
@@ -376,6 +381,13 @@ class Handler(SimpleHTTPRequestHandler):
                 if not WATER_BREAKS.exists():
                     return self._json({"breaks": [], "count": 0})
                 return self._json(json.loads(WATER_BREAKS.read_text(encoding="utf-8")))
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/water/progress"):
+            try:
+                if WATER_PROGRESS.exists():
+                    return self._json(json.loads(WATER_PROGRESS.read_text(encoding="utf-8")))
+                return self._json({"done": [], "last": 0})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/water/log"):
@@ -429,6 +441,17 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        if self.path.startswith("/api/water/progress"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                WATER_PROGRESS.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write(WATER_PROGRESS, json.dumps(
+                    {"done": data.get("done") or [], "last": int(data.get("last") or 0),
+                     "at": time.strftime("%Y-%m-%dT%H:%M:%S")}, ensure_ascii=False))
+                return self._json({"ok": True, "done": len(data.get("done") or [])})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/water/save"):
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -438,8 +461,8 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._json({"error": "edits 必须是数组"}, 400)
                 from PIL import Image
                 import numpy as np
-                img = Image.open(WATER_ID)
-                arr = np.array(img, dtype=np.uint8)
+                with Image.open(WATER_ID) as img:          # 同样要 with，否则句柄留着
+                    arr = np.array(img, dtype=np.uint8)
                 h, w = arr.shape
                 applied = 0
                 for e in edits:
@@ -458,7 +481,20 @@ class Handler(SimpleHTTPRequestHandler):
                     p.unlink(missing_ok=True)
                 tmp = WATER_ID.with_suffix(WATER_ID.suffix + ".tmp")
                 Image.fromarray(arr, "L").save(tmp, format="PNG", optimize=True)
-                os.replace(tmp, WATER_ID)
+                # Windows 上目标可能被别的进程短暂占着（资源管理器预览、Godot、别的编辑器），
+                # os.replace 会报 WinError 32；重试一会儿，实在不行把 tmp 留着并明确报错。
+                last = None
+                for _try in range(20):
+                    try:
+                        os.replace(tmp, WATER_ID)
+                        last = None
+                        break
+                    except OSError as oe:
+                        last = oe
+                        time.sleep(0.15)
+                if last is not None:
+                    return self._json({"error": f"目标文件被占用（{last}）；改动已写入 {tmp.name}，"
+                                               "关掉占用它的程序后重试，或把 .tmp 改名覆盖。"}, 409)
                 # 修改记录（追加 JSONL，供编辑器和事后追溯）
                 log = data.get("log") or []
                 if isinstance(log, list) and log:

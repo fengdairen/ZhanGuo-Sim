@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import io
 import json
@@ -43,7 +44,7 @@ SS = 3
 RIVER_TOL = 2.6        # 世界 px：边界线段到河心 < 河宽/2 + tol 才算"沿河"
 RIVER_PARALLEL = 0.57  # sin(35°)：边界方向与河方向夹角小于 35° 才算"沿河"
 BANK_LINE = True       # 沿河国界：在河岸（本国一侧）画一条细线，河心不画线
-BANK_OFFSET = 2.8      # 世界 px：从河缘再外推多少（要大于河带描边 0.75，否则压在河上）
+BANK_OFFSET = 0.9      # 世界 px：从河缘再外推多少（要大于河带描边 0.75，否则压在河上）
 BANK_WIDTH = 1.5       # 世界 px：河岸国界线宽
 
 W_INTERNAL_WORLD = 1.2
@@ -208,6 +209,17 @@ def offset_polyline(pts, side, dist):
 
 
 def main() -> int:
+    global BANK_LINE, BANK_OFFSET, RIVER_TOL
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--no-river', action='store_true', help='关掉沿河判定（回到旧观感：线画在河心）')
+    ap.add_argument('--bank-offset', type=float, default=BANK_OFFSET)
+    ap.add_argument('--no-bank', action='store_true')
+    args = ap.parse_args()
+    if args.no_river:
+        RIVER_TOL = -1e9
+    if args.no_bank:
+        BANK_LINE = False
+    BANK_OFFSET = args.bank_offset
     t0 = time.time()
     meta = json.loads((ASSETS / "parcel_meta.txt").read_text(encoding="utf-8"))
     canvas = meta["canvas"]

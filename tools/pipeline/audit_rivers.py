@@ -104,6 +104,11 @@ def main() -> int:
     gaps = [g for g in gaps if not ignored(g["x"], g["y"])]
     dangling = [x for x in dangling if not ignored(x["x"], x["y"])]
     gaps.sort(key=lambda g: (g["d"], g["river"]))
+    # 断口被忽略掉的河，多段原因改标"已忽略"，别让总账自相矛盾
+    for m in multi:
+        m["gaps"] = sum(1 for g in gaps if g["river"] == m["id"])
+        if m["gaps"] == 0 and m["cause"] == "断口":
+            m["cause"] = "断口（已忽略）"
     multi.sort(key=lambda m: (-m["chains"], m["id"]))
     dangling.sort(key=lambda x: (x["d"], x["river"]))
 

@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """地块邻接表 + 跨河表（P 社"河不是省、跨河是邻接属性"的落地）。
 
 输入
@@ -44,6 +44,11 @@ def load_ids() -> np.ndarray:
     if arr.ndim == 3:
         arr = arr[:, :, 0].astype(np.uint16) + arr[:, :, 1].astype(np.uint16) * 256
     return arr.astype(np.uint16)
+
+
+def load_lake_mask() -> np.ndarray:
+    arr = np.asarray(Image.open(ASSETS / f"water_id_{W}.png.bin"), dtype=np.uint16)
+    return (arr >= 183) & (arr <= 213)
 
 
 def load_river() -> np.ndarray:
@@ -151,7 +156,11 @@ def main() -> int:
 
     # ---------- 4. G7 ----------
     borders = json.loads(BORDERS.read_text(encoding="utf-8"))
-    ok_n = miss_n = wrong_n = 0
+    ok_n = miss_n = wrong_n = absorbed_n = 0
+    lake_mask = load_lake_mask()
+
+    def lake_near(x, y):
+        return bool(lake_mask[max(0, y - 2):y + 3, max(0, x - 2):x + 3].any())
     bad = []
     for e in borders["edges"]:
         src = e.get("src") or {}
@@ -175,6 +184,9 @@ def main() -> int:
         got = {int(v) for v in np.unique(window) if v > 0}
         if got & want:
             ok_n += 1
+        elif lake_near(mx, my):
+            # 河道在湖岸段已被并进湖（规则：湖岸的河就变成湖），算通过但要单独记账
+            absorbed_n += 1
         elif not got:
             miss_n += 1
             bad.append((e.get("id"), sorted(want), "2 texel 内无河"))
@@ -182,7 +194,7 @@ def main() -> int:
             wrong_n += 1
             bad.append((e.get("id"), sorted(want), sorted(got)))
 
-    tot = ok_n + miss_n + wrong_n
+    tot = ok_n + absorbed_n + miss_n + wrong_n
     bywater = defaultdict(int)
     for r in cross_rows:
         bywater[r[3]] += 1
@@ -199,7 +211,7 @@ def main() -> int:
     for wnum in sorted(bywater):
         p(f"- water {wnum}: {bywater[wnum]} 对")
     p("\n## G7a 沿水系边 ↔ 河栅格（判据：边中点 2 texel 内有同号河；细化为 1px 骨架后会偏 ≤1.5 texel）")
-    p(f"- 通过 {ok_n} / {tot}" + (f" = {100*ok_n/tot:.2f}%" if tot else ""))
+    p(f"- 通过 {ok_n + absorbed_n} / {tot}" + (f" = {100*(ok_n+absorbed_n)/tot:.2f}%" if tot else "") + f"（其中 {absorbed_n} 条落在湖岸：河道已按规则并进湖）")
     if bad:
         p(f"- 异常 {len(bad)} 条（前 10）：" + "; ".join(str(b) for b in bad[:10]))
     p("\n## G7b 数量护栏")
@@ -209,7 +221,7 @@ def main() -> int:
     p("- 一对地块只记一条河（票数最多）；河名/水量来自 river_segments.json。")
     REPORT.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"report → {REPORT}")
-    print(f"G7a {ok_n}/{tot}  crossings {n_with}  {time.time()-t0:.1f}s")
+    print(f"G7a {ok_n + absorbed_n}/{tot} (lake-absorbed {absorbed_n})  crossings {n_with}  {time.time()-t0:.1f}s")
     return 0
 
 

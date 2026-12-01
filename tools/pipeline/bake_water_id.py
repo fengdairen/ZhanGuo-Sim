@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """水体像素化（一次性导入）：把现有矢量河/湖/海岸烘成**一张权威索引图**。
 
 这是"矢量编辑器完成使命"的那一刀：烘完之后，所有管线只读像素，不读矢量。
@@ -242,7 +242,36 @@ def main() -> int:
         rows.append({"id": vid, "kind": "coast", "key": c["id"], "name": "海岸",
                      "width": 0, "water": 0, "rank": 0})
 
-    # ---------- 全局收尾：吸收孤立点 + 补同号对角桥 ----------
+    # ---------- 湖岸：贴着湖的河像素并进湖 ----------
+    # 规则（用户 2026-12-01 拍板）：**湖岸的河就变成湖**。
+    # 不这么做的话，作者拿湖岸当河界的那一段会被湖"半吃"，留下一串锯齿虚线。
+    # 做法：反复把"与湖 4-邻接的河像素"改成相邻湖的 id，直到没有为止。
+    lake_lo, lake_hi = LAKE_BASE, LAKE_BASE + len(lakes) - 1
+    absorbed = 0
+    for _ in range(6):
+        lake = (img >= lake_lo) & (img <= lake_hi)
+        if not lake.any():
+            break
+        riv = (img >= RIVER_BASE) & (img <= RIVER_BASE + len(rivers) - 1)
+        touch = np.zeros_like(riv)
+        touch[:, :-1] |= lake[:, 1:]
+        touch[:, 1:] |= lake[:, :-1]
+        touch[:-1, :] |= lake[1:, :]
+        touch[1:, :] |= lake[:-1, :]
+        touch &= riv
+        if not touch.any():
+            break
+        ys, xs = np.nonzero(touch)
+        for y, x in zip(ys, xs):
+            for dy, dx in ((0, 1), (1, 0), (0, -1), (-1, 0)):
+                yy, xx = y + dy, x + dx
+                if 0 <= yy < H and 0 <= xx < W and lake_lo <= img[yy, xx] <= lake_hi:
+                    img[y, x] = img[yy, xx]
+                    absorbed += 1
+                    break
+    print(f"lake-shore river pixels absorbed into lake: {absorbed}")
+
+
     # 逐要素清洗完之后，后画的要素会盖掉先画的像素（河交汇、河穿湖），
     # 于是又出现"孤立 1 px"和"同号只靠对角相连"。这一步按**最终栅格**再修一遍。
     iso_fixed = bridge_fixed = tip_removed = 0

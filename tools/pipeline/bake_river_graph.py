@@ -47,7 +47,10 @@ def load_ids() -> np.ndarray:
 
 
 def load_river() -> np.ndarray:
-    return np.asarray(Image.open(ASSETS / f"river_id_{W}.png.bin"), dtype=np.uint16)
+    """读水体像素图，只留河（1..182）；湖/海岸在这里当"非河"。"""
+    arr = np.asarray(Image.open(ASSETS / f"water_id_{W}.png.bin"), dtype=np.uint16)
+    arr[arr >= 183] = 0
+    return arr
 
 
 def main() -> int:
@@ -168,13 +171,13 @@ def main() -> int:
             continue
         mid = pts[len(pts) // 2]
         mx, my = int(mid[0] * Wd / CANVAS_W), int(mid[1] * Wd / CANVAS_W)
-        window = riv[max(0, my - 1):my + 2, max(0, mx - 1):mx + 2]
+        window = riv[max(0, my - 2):my + 3, max(0, mx - 2):mx + 3]
         got = {int(v) for v in np.unique(window) if v > 0}
         if got & want:
             ok_n += 1
         elif not got:
             miss_n += 1
-            bad.append((e.get("id"), sorted(want), "1 texel 内无河"))
+            bad.append((e.get("id"), sorted(want), "2 texel 内无河"))
         else:
             wrong_n += 1
             bad.append((e.get("id"), sorted(want), sorted(got)))
@@ -187,7 +190,7 @@ def main() -> int:
     p = lines.append
     p("# 河流栅格 / 跨河表 体检（G7）")
     p(f"\n生成时间: {time.strftime('%Y-%m-%d %H:%M:%S')}")
-    p(f"栅格: river_id_{W} / river_mask_{W}；中心线 texel {int((riv>0).sum())} "
+    p(f"栅格: water_id_{W}（只取 1..182 = 河）；中心线 texel {int((riv>0).sum())} "
       f"({100*(riv>0).sum()/(Wd*H):.2f}% 画布)")
     p(f"邻接: {len(adj_rows)} 对（边界 texel {sum(counts.values())}）；跨河 {n_with} 对 "
       f"= {100*n_with/max(1,len(adj_rows)):.1f}%")
@@ -195,7 +198,7 @@ def main() -> int:
     p("\n## 跨河分布（按水量）")
     for wnum in sorted(bywater):
         p(f"- water {wnum}: {bywater[wnum]} 对")
-    p("\n## G7a 沿水系边 ↔ 河栅格（判据：边中点 1 texel 内有同号河）")
+    p("\n## G7a 沿水系边 ↔ 河栅格（判据：边中点 2 texel 内有同号河；细化为 1px 骨架后会偏 ≤1.5 texel）")
     p(f"- 通过 {ok_n} / {tot}" + (f" = {100*ok_n/tot:.2f}%" if tot else ""))
     if bad:
         p(f"- 异常 {len(bad)} 条（前 10）：" + "; ".join(str(b) for b in bad[:10]))

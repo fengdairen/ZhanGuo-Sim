@@ -56,7 +56,25 @@ def main() -> int:
                 "d": near,
                 "via": "",
             })
+    # 用户在编辑器里"忽略"过的（右键）不再出现；按 8 世界 px 邻近匹配
+    wont = REPO / "data/map/water/water_wontfix.json"
+    ign = []
+    if wont.exists():
+        try:
+            ign = json.loads(wont.read_text(encoding="utf-8")).get("items") or []
+        except Exception:
+            ign = []
+
+    def is_ignored(b):
+        for it in ign:
+            if abs(it.get("x", -1e9) - b["x"]) < 8 and abs(it.get("y", -1e9) - b["y"]) < 8:
+                return True
+        return False
+
+    n0 = len(breaks)
+    breaks = [b for b in breaks if not is_ignored(b)]
     breaks.sort(key=lambda b: (0 if b["kind"] == "gap" else 1, b["d"] or 99))
+    print(f"忽略掉 {n0 - len(breaks)} 处（wontfix）")
     OUT.write_text(json.dumps({"version": 1, "generatedAt": time.strftime("%Y-%m-%dT%H:%M:%S"),
                                "count": len(breaks), "breaks": breaks},
                               ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

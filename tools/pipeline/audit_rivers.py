@@ -88,6 +88,21 @@ def main() -> int:
         if r["px"] < 20:
             misc.append({"id": rid, "name": name, "kind": "过短", "px": r["px"]})
 
+    # 剔除用户已"忽略"的（8 世界 px 内算同一处）
+    wont = DATA / "water/water_wontfix.json"
+    ign = []
+    if wont.exists():
+        try:
+            ign = json.loads(wont.read_text(encoding="utf-8")).get("items") or []
+        except Exception:
+            ign = []
+
+    def ignored(x, y):
+        return any(abs(it.get("x", -1e9) - x) < 8 and abs(it.get("y", -1e9) - y) < 8 for it in ign)
+
+    n_before = (len(gaps), len(dangling))
+    gaps = [g for g in gaps if not ignored(g["x"], g["y"])]
+    dangling = [x for x in dangling if not ignored(x["x"], x["y"])]
     gaps.sort(key=lambda g: (g["d"], g["river"]))
     multi.sort(key=lambda m: (-m["chains"], m["id"]))
     dangling.sort(key=lambda x: (x["d"], x["river"]))
@@ -98,6 +113,7 @@ def main() -> int:
     p(f"\n生成时间：{time.strftime('%Y-%m-%d %H:%M:%S')}")
     p(f"河 {len(d['rivers'])} 条 · 段 {sum(len(r['chains']) for r in d['rivers'])} · "
       f"单段 {sum(1 for r in d['rivers'] if len(r['chains']) == 1)} · 多段 {len(multi)}")
+    p(f"（已按 wontfix 忽略 {n_before[0]-len(gaps)} 个断口 / {n_before[1]-len(dangling)} 个悬空端点）")
     p(f"断口 {len(gaps)} · 悬空端点 {len(dangling)}（其中 ≤12 texel 的 "
       f"{sum(1 for x in dangling if x['d'] <= 12)} 个）· 孤立河 {len(isolated)}")
 

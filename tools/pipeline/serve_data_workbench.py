@@ -138,6 +138,7 @@ WATER_BAK = ROOT / "data" / "map" / "water" / "_backup"
 WATER_BREAKS = ROOT / "data" / "map" / "water" / "water_breaks.json"
 WATER_LOG = ROOT / "data" / "map" / "water" / "water_edits.jsonl"
 WATER_PROGRESS = ROOT / "data" / "map" / "water" / "water_progress.json"
+WATER_WONTFIX = ROOT / "data" / "map" / "water" / "water_wontfix.json"
 NATIONS = ROOT / "data" / "map" / "nations.json"
 BORDERS_BACKUP = ROOT / "data" / "map" / "_editor" / "_backup"
 OWNERSHIP = ROOT / "data" / "map" / "ownership.csv"
@@ -383,6 +384,13 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(json.loads(WATER_BREAKS.read_text(encoding="utf-8")))
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/water/wontfix"):
+            try:
+                if WATER_WONTFIX.exists():
+                    return self._json(json.loads(WATER_WONTFIX.read_text(encoding="utf-8")))
+                return self._json({"items": []})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/water/progress"):
             try:
                 if WATER_PROGRESS.exists():
@@ -441,6 +449,19 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        if self.path.startswith("/api/water/wontfix"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                items = data.get("items")
+                if not isinstance(items, list):
+                    return self._json({"error": "items 必须是数组"}, 400)
+                WATER_WONTFIX.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write(WATER_WONTFIX, json.dumps(
+                    {"items": items, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}, ensure_ascii=False))
+                return self._json({"ok": True, "count": len(items)})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/water/progress"):
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -459,12 +480,13 @@ class Handler(SimpleHTTPRequestHandler):
                 edits = data.get("edits") or []
                 if not isinstance(edits, list):
                     return self._json({"error": "edits 必须是数组"}, 400)
+                import io
                 from PIL import Image
                 import numpy as np
-                with Image.open(WATER_ID) as img:          # 同样要 with，否则句柄留着
+                with Image.open(WATER_ID) as img:
                     arr = np.array(img, dtype=np.uint8)
                 h, w = arr.shape
-                applied = 0
+                applied, checked = 0, []
                 for e in edits:
                     try:
                         x, y, vid = int(e[0]), int(e[1]), int(e[2])
@@ -473,36 +495,74 @@ class Handler(SimpleHTTPRequestHandler):
                     if 0 <= x < w and 0 <= y < h and 0 <= vid < 256:
                         arr[y, x] = vid
                         applied += 1
+                        checked.append((x, y, vid))
+                if not applied:
+                    return self._json({"ok": True, "applied": 0, "mode": "noop"})
+
                 WATER_BAK.mkdir(parents=True, exist_ok=True)
                 stamp = time.strftime("%Y%m%d-%H%M%S")
                 (WATER_BAK / f"water_id-{stamp}.png.bin").write_bytes(WATER_ID.read_bytes())
-                olds = sorted(WATER_BAK.glob("water_id-*.png.bin"))
-                for p in olds[:-30]:
+                for p in sorted(WATER_BAK.glob("water_id-*.png.bin"))[:-30]:
                     p.unlink(missing_ok=True)
-                tmp = WATER_ID.with_suffix(WATER_ID.suffix + ".tmp")
-                Image.fromarray(arr, "L").save(tmp, format="PNG", optimize=True)
-                # Windows 上目标可能被别的进程短暂占着（资源管理器预览、Godot、别的编辑器），
-                # os.replace 会报 WinError 32；重试一会儿，实在不行把 tmp 留着并明确报错。
-                last = None
-                for _try in range(20):
-                    try:
-                        os.replace(tmp, WATER_ID)
-                        last = None
-                        break
-                    except OSError as oe:
-                        last = oe
-                        time.sleep(0.15)
-                if last is not None:
-                    return self._json({"error": f"目标文件被占用（{last}）；改动已写入 {tmp.name}，"
-                                               "关掉占用它的程序后重试，或把 .tmp 改名覆盖。"}, 409)
-                # 修改记录（追加 JSONL，供编辑器和事后追溯）
+
+                buf = io.BytesIO()
+                Image.fromarray(arr, "L").save(buf, format="PNG", optimize=True)
+                raw = buf.getvalue()
+
+                # ① 优先原地覆盖：不换 inode，避开"目标被别的进程开着"的 WinError 32
+                mode = None
+                try:
+                    with open(WATER_ID, "r+b") as fh:
+                        fh.seek(0)
+                        fh.write(raw)
+                        fh.truncate()
+                        fh.flush()
+                        os.fsync(fh.fileno())
+                    mode = "inplace"
+                except OSError:
+                    # ② 退回到 tmp + rename，最多等 15 s（杀毒/预览可能短暂占用）
+                    tmp = WATER_ID.with_suffix(WATER_ID.suffix + ".tmp")
+                    tmp.write_bytes(raw)
+                    for _ in range(60):
+                        try:
+                            os.replace(tmp, WATER_ID)
+                            mode = "replace"
+                            break
+                        except OSError:
+                            time.sleep(0.25)
+                    if mode is None:
+                        return self._json({"error": "文件被占用", "retry": True,
+                                           "tmp": str(tmp.name), "applied": 0}, 409)
+
+                # ③ 落盘后回读校验：只要有 1 个像素不对，就如实报错（不假装成功）
+                with Image.open(WATER_ID) as img:
+                    back = np.array(img, dtype=np.uint8)
+                bad = [c for c in checked if int(back[c[1], c[0]]) != c[2]]
+                if bad:
+                    return self._json({"error": f"落盘校验失败：{len(bad)} 个像素不对", "retry": True,
+                                       "sample": bad[:3]}, 500)
+
                 log = data.get("log") or []
                 if isinstance(log, list) and log:
                     WATER_LOG.parent.mkdir(parents=True, exist_ok=True)
                     with WATER_LOG.open("a", encoding="utf-8") as fh:
                         for it in log[-2000:]:
                             fh.write(json.dumps(it, ensure_ascii=False) + "\n")
-                return self._json({"ok": True, "applied": applied, "logged": len(log) if isinstance(log, list) else 0})
+                return self._json({"ok": True, "applied": applied, "mode": mode, "verified": True,
+                                   "logged": len(log) if isinstance(log, list) else 0})
+            except Exception as e:
+                return self._json({"error": str(e), "retry": True}, 500)
+        if self.path.startswith("/api/water/wontfix"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                items = data.get("items")
+                if not isinstance(items, list):
+                    return self._json({"error": "items 必须是数组"}, 400)
+                WATER_WONTFIX.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write(WATER_WONTFIX, json.dumps(
+                    {"items": items, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}, ensure_ascii=False))
+                return self._json({"ok": True, "count": len(items)})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/factions/save"):

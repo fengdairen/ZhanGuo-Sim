@@ -78,7 +78,9 @@ const batchLog = [];              // 本次未保存的修改记录
 let lastBatch = null;             // 上一次保存的反向补丁（撤销用）
 let pending = null, lastSaved = '';
 // —— 进度：已完成断点（按坐标做稳定 key）+ 上次停的位置，存服务端，刷新/换浏览器都不丢
-let doneKeys = new Set();
+let ignored = [];                  // 已忽略的断点（服务端持久化），不再提示
+const isIgnored = b => ignored.some(it =>
+  (it.key && it.key===bkey(b)) || (Math.abs(it.x-b.x)<8 && Math.abs(it.y-b.y)<8));
 let lastIndex = 0;
 let progressTimer = null;
 const bkey = b => `${b.kind}:${b.river}:${Math.round(b.x)}:${Math.round(b.y)}`;
@@ -176,8 +178,13 @@ function paintSwatch(){
 function drawStatus(){
   document.getElementById('sPos').textContent = mouseWorld?`像素 x ${Math.round(mouseWorld[0])} y ${Math.round(mouseWorld[1])}`:'—';
   document.getElementById('sZoom').textContent = `缩放 ${view.scale.toFixed(1)}×`;
-  document.getElementById('sEdit').textContent = edits.size?`未保存 ${edits.size} 像素`:'未改';
-  document.getElementById('sSaved').textContent = lastSaved?`已存 ${lastSaved}`:'—';
+  const se=document.getElementById('sEdit'), ss=document.getElementById('sSaved');
+  if(saveState==='saving'){ se.textContent=`保存中…（${edits.size} 像素）`; se.style.color='#8a6a20'; }
+  else if(saveState==='retrying'){ se.textContent=`未保存 · 第 ${saveRetry} 次重试中（点这里立刻重试）`; se.style.color='#b03020'; }
+  else if(edits.size){ se.textContent=`未保存 ${edits.size} 像素`; se.style.color='#8a6a20'; }
+  else { se.textContent='已全部保存'; se.style.color='#2d6a3a'; }
+  se.onclick=()=>{ if(edits.size) save(true); };
+  ss.textContent = lastSaved?`最近保存 ${lastSaved}`:'';
   document.getElementById('curId').textContent = curId;
   paintSwatch();
 }
@@ -227,9 +234,13 @@ async function boot(){
   }
   try{
     const pg=await (await fetch('/api/water/progress',{cache:'no-store'})).json();
-    doneKeys=new Set(pg.done||[]);
-    lastIndex=Math.max(0, Math.min(breaks.length-1, +pg.last||0));
+    lastIndex=Math.max(0, +pg.last||0);
   }catch(_){}
+  try{
+    const wf=await (await fetch('/api/water/wontfix',{cache:'no-store'})).json();
+    ignored=wf.items||[];
+  }catch(_){}
+  breaks=breaks.filter(b=>!isIgnored(b));
   buildLUT(); fillIdSelect(); renderList(); loadLog();
   restorePending();
   fitAll(); toast(`已载入 ${W}×${H} · 断点 ${breaks.length}`);
@@ -272,16 +283,23 @@ function renderList(){
   document.getElementById('nBreak').textContent=breaks.length;
   const list=document.getElementById('list');
   list.innerHTML=breaks.map((b,i)=>{
-    const cls=['row']; if(i===bi)cls.push('cur'); if(doneKeys.has(bkey(b)))cls.push('done');
+    const cls=['row']; if(i===bi)cls.push('cur'); if(isIgnored(b))cls.push('done');
     return `<div class="${cls.join(' ')}" data-i="${i}">
       <span><span class="tag">${b.kind==='gap'?'断口':'悬空'}</span> ${b.name||('河'+b.river)}</span>
       <span class="k">${b.d} texel</span></div>`;
   }).join('');
   list.querySelectorAll('.row').forEach(el=>{
     el.onclick=()=>goBreak(+el.dataset.i);
-    el.oncontextmenu=(e)=>{ e.preventDefault(); const i=+el.dataset.i, k=bkey(breaks[i]);
-      doneKeys.has(k)?doneKeys.delete(k):doneKeys.add(k);
-      persistProgress(); renderList(); };
+    el.oncontextmenu=async (e)=>{ e.preventDefault();
+      const b=breaks[+el.dataset.i];
+      ignored.push({key:bkey(b), x:b.x, y:b.y, kind:b.kind, river:b.river, name:b.name,
+                    at:new Date().toISOString()});
+      try{ await fetch('/api/water/wontfix',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({items:ignored})}); }catch(_){}
+      breaks=breaks.filter(x=>!isIgnored(x));
+      if(bi>=breaks.length) bi=breaks.length-1;
+      persistProgress(); renderList(); draw();
+      toast('已忽略这一处（不再出现在清单里）'); };
   });
 }
 
@@ -323,23 +341,33 @@ function scheduleSave(){
   drawStatus();
 }
 
-async function save(){
+// 保存状态机：saving → saved / retrying。失败不弹窗，只在状态栏显示并自动退避重试。
+let saveState='idle', saveRetry=0, saveTimer=null;
+
+async function save(force){
   if(!edits.size){ return; }
+  if(saveState==='saving' && !force) return;
+  clearTimeout(saveTimer);
   const editsArr=[...edits.entries()].map(([i,v])=>[i%W,Math.floor(i/W),v]);
   const logArr=batchLog.map(it=>Object.assign({
     river:curId, name:(meta[curId]||{}).name||''
   }, it));
   const undo=batchLog.map(it=>[it.x,it.y,it.old]);
-  document.getElementById('sEdit').textContent='保存中…';
+  saveState='saving'; drawStatus();
   try{
     const r=await fetch('/api/water/save',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({edits:editsArr, log:logArr})});
-    const j=await r.json();
-    if(!r.ok||j.error) throw new Error(j.error||('HTTP '+r.status));
+    const j=await r.json().catch(()=>({error:'HTTP '+r.status}));
+    if(!r.ok || j.error || j.ok!==true) throw new Error(j.error||('HTTP '+r.status));
     edits.clear(); batchLog.length=0; lastBatch=undo; clearPending();
     lastSaved=new Date().toLocaleTimeString();
+    saveState='saved'; saveRetry=0;
     loadLog();
-  }catch(err){ toast('保存失败：'+err.message); }
+  }catch(err){
+    saveState='retrying'; saveRetry++;
+    const delay=Math.min(15000, 800*Math.pow(1.7, Math.min(saveRetry,6)));
+    saveTimer=setTimeout(()=>save(true), delay);
+  }
   drawStatus();
 }
 
@@ -436,6 +464,13 @@ for(const [id,t] of [['tPaint','paint'],['tErase','erase'],['tPick','pick'],['tL
     cv.style.cursor=t==='pick'?'copy':'crosshair'; draw();
   };
 }
+addEventListener('beforeunload',()=>{
+  if(!edits.size) return;
+  try{
+    const body=JSON.stringify({edits:[...edits.entries()].map(([i,v])=>[i%W,Math.floor(i/W),v])});
+    navigator.sendBeacon?.('/api/water/save', new Blob([body],{type:'application/json'}));
+  }catch(_){}
+});
 addEventListener('resize',resize);
 resize();
 boot().then(()=>goBreak(0)).catch(err=>toast('载入失败：'+err.message));

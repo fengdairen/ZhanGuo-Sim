@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """烘焙边界：掩码（三通道）+ 国界颜色（两国国色混合压暗）
 
 设计参考：
@@ -35,9 +35,17 @@ OWNERS = REPO / "src/ZhanGuo.Map/assets/map/parcel_owners.csv"  # 含 nation_ind
 NATIONS = REPO / "data/map/nations.json"
 LAKES = REPO / "data/map/vector/lakes_drawn.json"
 SEA = REPO / "data/map/vector/sea_from_coast.json"
+RIVERS = REPO / "data/map/rivers/river_segments.json"
+RIVER_W = REPO / "data/map/vector/rivers_w.json"
 
 WIDTH = 12288          # 1.3x 上限下每 texel ≈0.9 世界像素，够用且省显存
 SS = 3
+RIVER_TOL = 2.6        # 世界 px：边界线段到河心 < 河宽/2 + tol 才算"沿河"
+RIVER_PARALLEL = 0.57  # sin(35°)：边界方向与河方向夹角小于 35° 才算"沿河"
+BANK_LINE = True       # 沿河国界：在河岸（本国一侧）画一条细线，河心不画线
+BANK_OFFSET = 2.8      # 世界 px：从河缘再外推多少（要大于河带描边 0.75，否则压在河上）
+BANK_WIDTH = 1.5       # 世界 px：河岸国界线宽
+
 W_INTERNAL_WORLD = 1.2
 W_NATIONAL_WORLD = 6.0      # ×2.5
 W_HALO_WORLD = 15.0         # ×2.5
@@ -114,6 +122,91 @@ def dilate(mask: np.ndarray) -> np.ndarray:
     return out
 
 
+def load_rivers():
+    """→ [{pts, width, water}]，宽度按首点从 rivers_w.json 对齐（两表同序，但校验一次）。"""
+    segs = json.loads(RIVERS.read_text(encoding="utf-8"))["segments"]
+    widths = json.loads(RIVER_W.read_text(encoding="utf-8"))
+    by_first = {}
+    for arr in widths:
+        if len(arr) >= 3:
+            by_first[(round(arr[1], 1), round(arr[2], 1))] = float(arr[0])
+    out = []
+    for s in segs:
+        pts = [(float(x), float(y)) for x, y in s["pts"]]
+        if len(pts) < 2:
+            continue
+        w = by_first.get((round(pts[0][0], 1), round(pts[0][1], 1)), 3.0)
+        out.append({"pts": pts, "width": w, "water": int(s.get("water") or 3)})
+    return out
+
+
+class RiverIndex:
+    """按 160 世界 px 的格子索引河段，回答"这条边界段是不是沿着河"。"""
+
+    CELL = 160
+
+    def __init__(self, rivers):
+        self.segs = []                      # (x0,y0,x1,y1,width)
+        self.grid = {}
+        for r in rivers:
+            w = r["width"]
+            pad = w * 0.5 + RIVER_TOL + 2
+            for k in range(len(r["pts"]) - 1):
+                x0, y0 = r["pts"][k]
+                x1, y1 = r["pts"][k + 1]
+                idx = len(self.segs)
+                self.segs.append((x0, y0, x1, y1, w))
+                for cx in range(int((min(x0, x1) - pad) // self.CELL),
+                                int((max(x0, x1) + pad) // self.CELL) + 1):
+                    for cy in range(int((min(y0, y1) - pad) // self.CELL),
+                                    int((max(y0, y1) + pad) // self.CELL) + 1):
+                        self.grid.setdefault((cx, cy), []).append(idx)
+
+    def match(self, mx, my, dx, dy):
+        """命中返回该处河宽（世界 px），否则 None。"""
+        L = (dx * dx + dy * dy) ** 0.5 or 1.0
+        ux, uy = dx / L, dy / L
+        best = None
+        seen = set()
+        for idx in self.grid.get((int(mx // self.CELL), int(my // self.CELL)), ()):
+            if idx in seen:
+                continue
+            seen.add(idx)
+            x0, y0, x1, y1, w = self.segs[idx]
+            ex, ey = x1 - x0, y1 - y0
+            eL = (ex * ex + ey * ey) ** 0.5 or 1.0
+            cross = abs(ux * ey / eL - uy * ex / eL)     # 方向夹角的正弦
+            if cross > RIVER_PARALLEL:
+                continue                                  # 横穿：不是"沿河"
+            t = ((mx - x0) * ex + (my - y0) * ey) / (eL * eL)
+            t = max(0.0, min(1.0, t))
+            px, py = x0 + ex * t, y0 + ey * t
+            d = ((mx - px) ** 2 + (my - py) ** 2) ** 0.5
+            if d > w * 0.5 + RIVER_TOL:
+                continue
+            if best is None or d < best[0]:
+                best = (d, w)
+        return best[1] if best else None
+
+
+def offset_polyline(pts, side, dist):
+    """沿法线偏移（side=+1 指向 (-dy,dx) 一侧）。用于把国界挪到河岸。"""
+    n = len(pts)
+    out = []
+    for k in range(n):
+        x, y = pts[k]
+        if k == 0:
+            dx, dy = pts[1][0] - x, pts[1][1] - y
+        elif k == n - 1:
+            dx, dy = x - pts[k - 1][0], y - pts[k - 1][1]
+        else:
+            dx, dy = pts[k + 1][0] - pts[k - 1][0], pts[k + 1][1] - pts[k - 1][1]
+        L = (dx * dx + dy * dy) ** 0.5 or 1.0
+        out.append((x - dy / L * side * dist, y + dx / L * side * dist))
+    return out
+
+
+
 def main() -> int:
     t0 = time.time()
     meta = json.loads((ASSETS / "parcel_meta.txt").read_text(encoding="utf-8"))
@@ -158,6 +251,17 @@ def main() -> int:
     wh, ww = water.shape
 
     lakes = load_lakes()
+    lake_bbox = [(float(lk[:, 0].min()), float(lk[:, 1].min()),
+                  float(lk[:, 0].max()), float(lk[:, 1].max())) for lk in lakes]
+
+    def in_lake(x: float, y: float) -> bool:
+        for lk, (x0, y0, x1, y1) in zip(lakes, lake_bbox):
+            if x < x0 or x > x1 or y < y0 or y > y1:
+                continue
+            if in_poly(x, y, lk):
+                return True
+        return False
+
     claims = [c for c in json.loads(BORDERS.read_text(encoding="utf-8"))["claims"] if c.get("ring")]
     print(f"claims {len(claims)} lakes {len(lakes)}")
 
@@ -209,7 +313,10 @@ def main() -> int:
         sub = target[by0:by1, bx0:bx1]
         np.maximum(sub, small, out=sub)
 
+    riv_idx = RiverIndex(load_rivers())
     drawn = 0
+    suppressed = 0
+    banks = 0
     for c in claims:
         for ring in [c.get("ring")] + list(c.get("holes") or []):
             if not ring or len(ring) < 3:
@@ -217,20 +324,34 @@ def main() -> int:
             n = len(ring)
             cls: list[str | None] = []
             near: list[tuple[int, int]] = []
+            riv: list[float | None] = []
+            rside: list[int] = []
             for i in range(n):
                 ax, ay = ring[i]
                 bx, by = ring[(i + 1) % n]
                 mx, my = (ax + bx) * 0.5, (ay + by) * 0.5
-                if any(in_poly(mx, my, lk) for lk in lakes):
-                    cls.append(None)
-                    near.append((-1, -1))
-                    continue
                 dx, dy = bx - ax, by - ay
                 L = (dx * dx + dy * dy) ** 0.5 or 1.0
                 nx, ny = -dy / L, dx / L
+                if in_lake(mx, my):
+                    cls.append(None)
+                    near.append((-1, -1))
+                    riv.append(None)
+                    rside.append(1)
+                    continue
                 nL = owner_at(mx + nx * 4.0, my + ny * 4.0)
                 nR = owner_at(mx - nx * 4.0, my - ny * 4.0)
                 near.append((nL, nR))
+                rm = riv_idx.match(mx, my, dx, dy)
+                riv.append(rm)
+                # 环的内侧在哪边：两侧各外推 4px，取落在环内的那一侧（逐步判定，
+                # 不用整环统一方向——环的绕向并不统一）
+                side = 1
+                if rm is not None:
+                    left_in = in_poly(mx + nx * 4.0, my + ny * 4.0, ring)
+                    right_in = in_poly(mx - nx * 4.0, my - ny * 4.0, ring)
+                    side = 1 if left_in else (-1 if right_in else 1)
+                rside.append(side)
                 if nL == -2 or nR == -2:
                     cls.append(None)                 # 任一侧是海/湖：交给海岸线与水系
                 elif nL <= 0 and nR <= 0:
@@ -244,12 +365,34 @@ def main() -> int:
                 if cls[i] is None:
                     i += 1
                     continue
+                on_river = riv[i] is not None
                 j = i
-                while j + 1 < n and cls[j + 1] == cls[i]:
+                while (j + 1 < n and cls[j + 1] == cls[i]
+                       and (riv[j + 1] is not None) == on_river):
                     j += 1
-                pts = [(ring[k][0] * scale, ring[k][1] * scale) for k in range(i, min(j + 2, n))]
+                seg = [(ring[k][0], ring[k][1]) for k in range(i, min(j + 2, n))]
+                pts = [(x * scale, y * scale) for x, y in seg]
                 if len(pts) >= 2:
-                    if cls[i] == "nat":
+                    if on_river:
+                        # A 方案：河心不画线，河边当边界
+                        suppressed += 1
+                        if BANK_LINE and cls[i] == "nat":
+                            rw = max(v for v in riv[i:j + 1] if v is not None)
+                            side = rside[i]
+                            off = offset_polyline(pts, side, (rw * 0.5 + BANK_OFFSET) * scale)
+                            stamp(mask_nat, off, max(1.0, BANK_WIDTH * scale), A_NATIONAL)
+                            banks += 1
+                            nL, nR = near[i]
+                            a_ok = 0 < nL < 256
+                            b_ok = 0 < nR < 256
+                            if a_ok or b_ok:
+                                col = (palette[nL if a_ok else nR] +
+                                       palette[nR if b_ok else nL]) * 0.5 * DARKEN
+                                rgb = tuple(int(max(0, min(1, v)) * 255) for v in col)
+                                seq = [(x * cscale, y * cscale) for x, y in off]
+                                color_dr.line(seq, fill=rgb,
+                                              width=max(1, int(round(4.0 * px_c))), joint="curve")
+                    elif cls[i] == "nat":
                         stamp(mask_nat, pts, w_nat, A_NATIONAL)
                         stamp(mask_halo, pts, w_halo, A_HALO)
                         nL, nR = near[i]
@@ -259,8 +402,7 @@ def main() -> int:
                             c = (palette[nL if a_ok else nR] +
                                  palette[nR if b_ok else nL]) * 0.5 * DARKEN
                             rgb = tuple(int(max(0, min(1, v)) * 255) for v in c)
-                            seq = [(x * cscale, y * cscale) for x, y in
-                                   [(ring[k][0], ring[k][1]) for k in range(i, min(j + 2, n))]]
+                            seq = [(x * cscale, y * cscale) for x, y in seg]
                             color_dr.line(seq, fill=rgb,
                                           width=max(1, int(round(15.0 * px_c))), joint="curve")
                     else:
@@ -268,7 +410,9 @@ def main() -> int:
                     drawn += 1
                 i = j + 1
 
-    print(f"polylines drawn {drawn}  {time.time()-t0:.1f}s")
+    print(f"polylines drawn {drawn}  river-suppressed {suppressed}  bank-lines {banks}  "
+          f"{time.time()-t0:.1f}s")
+
 
     rgb = np.zeros((h, w, 3), dtype=np.uint8)
     rgb[:, :, 0] = mask_in

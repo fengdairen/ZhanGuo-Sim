@@ -94,11 +94,13 @@ public static class Actions
             new(GroupMap, "打开截图目录", "user:// 的物理位置（Godot app_userdata）。", new[] { new Step(StepMode.OpenFolder, shots) }),
 
             // ---------------- 烘焙与门禁 ----------------
-            new(GroupBake, "一键重建（ID → 距离场 → 归属）", "约 40 s：bake_parcel_id + bake_parcel_dist + derive_parcel_owners。",
+            new(GroupBake, "一键重建（ID → 距离场 → 跨河 → 归属）", "约 60 s：bake_parcel_id + dist + river_id + river_graph + derive_owners。",
                 new Step[]
                 {
                     new(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_parcel_id.py") }),
                     new(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_parcel_dist.py") }),
+                    new(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_river_id.py") }),
+                    new(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_river_graph.py") }),
                     new(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/derive_parcel_owners.py") }),
                 }),
             new(GroupBake, "只重建 ID 图 + 一地一色", "画完地块先跑这个（8 s），能立刻看一地一色图。",
@@ -117,8 +119,12 @@ public static class Actions
                 new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_nation_parts.py") }) }),
             new(GroupBake, "重建山地斜线", "只对 terrain=mountain 的地块烘 45° 粗斜线（EU4 风格），3 s。",
                 new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_terrain_hatch.py") }) }),
-            new(GroupBake, "重建边界掩码", "由 borders.json + 归属画抗锯齿边界（湖内剪断）。改几何或归属后都要跑。",
+            new(GroupBake, "重建边界掩码", "由 borders.json + 归属画抗锯齿边界（湖内剪断、沿河不画线、国界改画河岸）。改几何或归属后都要跑。",
                 new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_parcel_border.py") }) }),
+            new(GroupBake, "烘河流栅格（中心线 + 河带）", "4 s：river_segments.json → river_id/river_mask 8192。河只进自己的位图，不进地块 ID 图。改河网后跑。",
+                new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_river_id.py") }) }),
+            new(GroupBake, "生成跨河表（邻接 + G7）", "4 s：地块邻接对 + 哪对之间隔着哪条河；报告在 dist/map-parcels/river_graph_report.txt。地块变了要重跑。",
+                new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_river_graph.py") }) }),
             new(GroupBake, "同步归属到运行时（控制台 → 游戏）", "读 data/map/parcel_owners.csv，写 assets 下的运行时表；改完归属重跑一次再重启 Godot。",
                 new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/derive_parcel_owners.py") }) }),
             new(GroupBake, "G2' 国界门禁", "国界不落水 / 归属覆盖，离线断言，约 4 s。",

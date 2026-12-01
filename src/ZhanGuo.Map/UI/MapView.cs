@@ -691,12 +691,14 @@ public partial class MapView : Control
                 _maxPartArea = Mathf.Max(maxA, 1f);
                 foreach (var p2 in _data.NationParts)
                 {
-                    var k = Mathf.Sqrt(Mathf.Max(p2.Area, 1f) / maxA);
-                    var size = Mathf.Lerp(13f, 44f, k);
-                    // 字号必须能塞进这块领土：按面积近似半径，要求字宽 ≤ 2r
+                    // 对数缩放：大小国差距不要那么夸张（之前 sqrt 让小的太小）
+                    var lk = Mathf.Log(Mathf.Max(p2.Area, 1000f) / 1000f) /
+                             Mathf.Log(Mathf.Max(maxA, 1000f) / 1000f);
+                    var size = Mathf.Lerp(16f, 40f, Mathf.Clamp(lk, 0f, 1f));
+                    // 但字仍要塞进领土：字宽 ≤ 2r
                     var r = Mathf.Sqrt(Mathf.Max(p2.Area, 1f) / Mathf.Pi);
-                    var fit = 2f * r * 0.85f / Mathf.Max(1, p2.Name.Length);
-                    size = Mathf.Clamp(Mathf.Min(size, fit), 9f, 44f);
+                    var fit = 2f * r * 0.9f / Mathf.Max(1, p2.Name.Length);
+                    size = Mathf.Clamp(Mathf.Min(size, fit), 11f, 40f);
                     _nationLabels.Add((p2.Center, p2.Name, p2.Area, MakeLabel(p2.Name, Mathf.RoundToInt(size), NationNameColor, lishu)));
                 }
             }
@@ -737,20 +739,20 @@ public partial class MapView : Control
         // 国名先放：远看它最重要，城邑名要绕开它。
         // 缩放分级：z≈0.10 全显；到 0.55 开始淡出，1.0 完全让位给城邑名。
         // 小国挨在一起时会重叠，按面积从大到小放，放不下就上下左右挪。
-        var nationAlpha = 1f - Mathf.SmoothStep(0.85f, 1.25f, _zoom);
+        // 只有一条曲线：远看实、推近逐渐让位给城邑名（实 → 虚）
+        var nationAlpha = 1f - Mathf.SmoothStep(0.95f, 1.3f, _zoom);
         foreach (var (center, _, area, label) in _nationLabels.OrderByDescending(x => x.Area))
         {
             var screen = WorldToScreen(center);
-            // 小片（飞地）晚出现：按绝对面积定门槛，大国/大块永远显示，
-            // 只有真正的小飞地才需要推近（用相对最大片会把整片大国也藏掉）
-            const float RefArea = 250000f;   // 世界像素²：≥ 这个面积的片任何缩放都显示
-            var k = Mathf.Sqrt(Mathf.Max(area, 1f) / RefArea);
-            var minZ = Mathf.Lerp(0.85f, 0.0f, Mathf.Min(k, 1f));
-            var ownAlpha = Mathf.SmoothStep(minZ, minZ + 0.18f, _zoom);
-            var visible = _showNationNames && nationAlpha * ownAlpha > 0.03f && view.HasPoint(screen);
+            // 小片的"出现门槛"是硬门槛（不是第二条 alpha 曲线），
+            // 否则会出现 虚→实→虚 的怪现象。门槛也压低：小飞地 0.42x 就出现。
+            const float RefArea = 250000f;
+            var k = Mathf.Clamp(Mathf.Sqrt(Mathf.Max(area, 1f) / RefArea), 0f, 1f);
+            var minZ = Mathf.Lerp(0.42f, 0f, k);
+            var visible = _showNationNames && _zoom >= minZ && nationAlpha > 0.03f && view.HasPoint(screen);
             if (visible)
             {
-                label.Modulate = new Color(1, 1, 1, nationAlpha * ownAlpha);
+                label.Modulate = new Color(1, 1, 1, nationAlpha);
                 var size = label.GetCombinedMinimumSize();
                 var step = new Vector2(size.X * 0.55f + 6f, size.Y + 6f);
                 var pos = (Vector2?)null;

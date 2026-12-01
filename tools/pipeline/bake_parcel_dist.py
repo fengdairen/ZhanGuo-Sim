@@ -58,6 +58,8 @@ def main() -> int:
     ap.add_argument("--max-d", type=float, default=MAX_D_DEFAULT)
     ap.add_argument("--dy", type=int, default=32)
     ap.add_argument("--no-preview", action="store_true")
+    ap.add_argument("--river-band", action="store_true",
+                    help="把河道带的距离场饱和（河附近不画地块阴影）。默认关，观感与原实现一致。")
     args = ap.parse_args()
     MAX_D = np.float32(args.max_d)
 
@@ -146,15 +148,13 @@ def main() -> int:
     d = np.sqrt(h, out=h)
     np.minimum(d, MAX_D, out=d)
 
-    # ---- 2.7) 河道带：距离场饱和（宽度要盖住填充阴影 shade_width）----
-    # 河的"边界"是两侧各自的地块环，而两环并不重合（一侧河心线、一侧 RDP 面环）。
-    # 填充的内侧阴影按 d 画（shade_width≈14 世界 px），于是同一段河两岸的暗带
-    # 宽度不同——看起来就是"一岸有描边、一岸没有、还脱节"。
-    # 河上不该有地块阴影：把河道带（河宽 + 32 世界 px）的 d 直接饱和到 MAX_D。
+    # ---- 2.7) 河道带：距离场饱和（**默认关闭**，观感已回退；--river-band 打开）----
+    # 打开后：河道带（河宽 + 32 世界 px）的 d 饱和，河附近不再有填充阴影。
+    # 关闭时与原实现逐位一致。
     river_band = None
     seg_path = REPO / "data/map/rivers/river_segments.json"
     wid_path = REPO / "data/map/vector/rivers_w.json"
-    if seg_path.exists() and wid_path.exists():
+    if args.river_band and seg_path.exists() and wid_path.exists():
         from PIL import ImageDraw
         segs_r = json.loads(seg_path.read_text(encoding="utf-8"))["segments"]
         widths = json.loads(wid_path.read_text(encoding="utf-8"))

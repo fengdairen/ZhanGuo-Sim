@@ -43,7 +43,8 @@ WIDTH = 12288          # 1.3x 上限下每 texel ≈0.9 世界像素，够用且
 SS = 3
 RIVER_TOL = 9.0        # 世界 px：环的"沿河"判定半径——要盖住 15 px 晕边与面环偏移
 RIVER_PARALLEL = 0.77  # sin(50°)：边界方向与河方向夹角小于 50° 才算"沿河"（面环 RDP 后会更歪）
-RIVER_MODE = 'center'  # center=河带整段抹掉+国界改从河心线画 / internal=只压同国线 / all=国界也不画 / none=不处理
+RIVER_MODE = 'none'    # 观感已回退：默认不处理（国界照旧画在地块环上）。
+                       # center=河带抹掉+国界从河心线画 / internal=只压同国线 / all=国界也不画
 BANK_OFFSET = 1.6      # 世界 px：从河缘再外推多少（要大于河带描边 0.75，否则压在河上）
 BANK_WIDTH = 2.6       # 世界 px：河岸国界线宽
 

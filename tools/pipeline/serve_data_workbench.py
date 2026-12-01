@@ -136,6 +136,7 @@ BORDERS = ROOT / "data" / "map" / "borders.json"
 WATER_ID = ROOT / "src/ZhanGuo.Map/assets/map/water_id_8192.png.bin"
 WATER_BAK = ROOT / "data" / "map" / "water" / "_backup"
 WATER_BREAKS = ROOT / "data" / "map" / "water" / "water_breaks.json"
+WATER_LOG = ROOT / "data" / "map" / "water" / "water_edits.jsonl"
 NATIONS = ROOT / "data" / "map" / "nations.json"
 BORDERS_BACKUP = ROOT / "data" / "map" / "_editor" / "_backup"
 OWNERSHIP = ROOT / "data" / "map" / "ownership.csv"
@@ -377,6 +378,18 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(json.loads(WATER_BREAKS.read_text(encoding="utf-8")))
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/water/log"):
+            try:
+                items = []
+                if WATER_LOG.exists():
+                    for ln in WATER_LOG.read_text(encoding="utf-8").splitlines()[-200:]:
+                        try:
+                            items.append(json.loads(ln))
+                        except Exception:
+                            pass
+                return self._json({"items": items})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/map/load"):
             try:
                 if not CITY_STATE.exists():
@@ -446,7 +459,14 @@ class Handler(SimpleHTTPRequestHandler):
                 tmp = WATER_ID.with_suffix(WATER_ID.suffix + ".tmp")
                 Image.fromarray(arr, "L").save(tmp, format="PNG", optimize=True)
                 os.replace(tmp, WATER_ID)
-                return self._json({"ok": True, "applied": applied})
+                # 修改记录（追加 JSONL，供编辑器和事后追溯）
+                log = data.get("log") or []
+                if isinstance(log, list) and log:
+                    WATER_LOG.parent.mkdir(parents=True, exist_ok=True)
+                    with WATER_LOG.open("a", encoding="utf-8") as fh:
+                        for it in log[-2000:]:
+                            fh.write(json.dumps(it, ensure_ascii=False) + "\n")
+                return self._json({"ok": True, "applied": applied, "logged": len(log) if isinstance(log, list) else 0})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/factions/save"):

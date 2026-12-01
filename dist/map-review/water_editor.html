@@ -15,14 +15,18 @@
   button{font:inherit;font-size:12.5px;padding:5px 10px;border-radius:6px;cursor:pointer;
     border:1px solid var(--line);background:var(--card);color:var(--ink)}
   button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  select{font:inherit;font-size:12.5px;padding:4px 6px;border-radius:6px;border:1px solid var(--line);
+    background:#fffdf6;color:inherit;max-width:230px}
   #side{top:10px;right:10px;width:310px;bottom:44px;overflow:auto;padding:0 0 8px;z-index:5}
   #side h2{font-size:12px;letter-spacing:1px;color:#8a7350;font-weight:400;margin:0;
     padding:9px 12px 5px;border-bottom:1px solid var(--line)}
   .row{display:flex;justify-content:space-between;gap:6px;padding:5px 12px;font-size:12px;
     border-bottom:1px solid rgba(120,90,56,.10);cursor:pointer}
   .row:hover{background:rgba(45,93,128,.08)}
-  .row.cur{background:rgba(45,93,128,.16)}
+  .row.cur{background:rgba(45,93,128,.18)}
   .row.done{opacity:.42;text-decoration:line-through}
+  .log{font-size:11.5px;padding:4px 12px;border-bottom:1px solid rgba(120,90,56,.08);color:#5d4c37}
+  .log b{color:#2d5d80;font-weight:400}
   .tag{font-size:11px;padding:0 5px;border-radius:7px;border:1px solid var(--line);color:#8a7350}
   #status{position:absolute;left:10px;bottom:10px;padding:5px 10px;font-size:12px;color:#5d4c37;z-index:5}
   #toast{position:absolute;left:50%;top:56px;transform:translateX(-50%);padding:6px 14px;
@@ -39,296 +43,322 @@
   <button id="tErase" title="把像素清成 0">橡皮</button>
   <button id="tPick" title="点一下，取该像素的 id 当画笔">吸管</button>
   <button id="tLine" title="点 A 再点 B，用正交阶梯连起来（修断口用）">连线</button>
+  <span class="k">画</span><select id="idSel"></select>
   <span class="k">id</span><b id="curId">—</b>
-  <span class="k">河</span><b id="curName">—</b>
   <span style="flex:1"></span>
   <button id="bPrev" title="Shift+Enter">上一处</button>
-  <button id="bNext" title="Enter">下一处断点</button>
-  <button id="bSave" title="Ctrl+S">存盘</button>
+  <button id="bNext" title="Enter">下一处（Enter）</button>
+  <button id="bUndo" title="把最近一次保存的改动撤回">撤销上批</button>
+  <button id="bSave" title="Ctrl+S（也会自动存）">存盘</button>
 </div>
 
 <div id="side" class="panel">
   <h2>存疑断点（<span id="nBreak">0</span>）</h2>
   <div id="list"></div>
+  <h2>修改记录（最近 30 条）</h2>
+  <div id="logList"><div class="log">还没有修改。</div></div>
 </div>
 
 <div id="status" class="panel">
-  <span id="sPos">—</span> · <span id="sZoom">—</span> · <span id="sEdit">未改</span>
+  <span id="sPos">—</span> · <span id="sZoom">—</span> · <span id="sEdit">未改</span> · <span id="sSaved">—</span>
 </div>
 <div id="toast"></div>
 
 <script>
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d', {alpha:false});
+const JUMP_SCALE = 16;            // 飞断点时推多近
+const AUTOSAVE_MS = 1200;
 let W=0, H=0, ids=null, meta={}, breaks=[], bi=-1;
 const view = {scale:1, tx:0, ty:0};
-let tool = 'paint';
-let curId = 1;
-const edits = new Map();           // y*W+x -> id
-let lineA = null;
+let tool='paint', curId=1;
+const edits = new Map();          // 像素索引 -> 新值
+const batchLog = [];              // 本次未保存的修改记录
+let lastBatch = null;             // 上一次保存的反向补丁（撤销用）
+let pending = null, lastSaved = '';
 const done = new Set(JSON.parse(localStorage.getItem('water.done') || '[]'));
-
-// 颜色表：0 纸色 / 1–182 河（按水量深浅）/ 183–213 湖 / 214+ 海岸
 let LUT = new Uint32Array(256);
+
 function buildLUT(){
   const put=(i,r,g,b)=>LUT[i]=(255<<24)|(b<<16)|(g<<8)|r;
   put(0,242,230,207);
   const blue={1:[150,200,230],2:[105,175,220],3:[60,145,200],4:[30,105,170],5:[15,65,130]};
-  for(const [w,c] of Object.entries(blue)) LUT[1000+ +w]=0;   // 占位，下面按 meta 覆盖
   for(let i=1;i<=182;i++){
-    const w = (meta[i] && +meta[i].water) || 3;
-    const c = blue[w] || blue[3];
+    const w=(meta[i]&&+meta[i].water)||3, c=blue[w]||blue[3];
     put(i,c[0],c[1],c[2]);
   }
   for(let i=183;i<=213;i++) put(i,150,205,225);
   for(let i=214;i<256;i++) put(i,110,78,45);
 }
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg;
+  t.classList.add('on'); clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove('on'),1600); }
+function resize(){ cv.width=innerWidth; cv.height=innerHeight; draw(); }
 
-function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('on');
-  clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove('on'),1800); }
-
-function resize(){ const dpr=Math.min(2, window.devicePixelRatio||1);
-  cv.width=Math.round(innerWidth*dpr); cv.height=Math.round(innerHeight*dpr);
-  cv.style.width=innerWidth+'px'; cv.style.height=innerHeight+'px';
-  ctx.setTransform(1,0,0,1,0,0); draw(); }
-
-function screenToWorld(sx, sy){ return [(sx - view.tx)/view.scale, (sy - view.ty)/view.scale]; }
+function screenToWorld(sx,sy){ return [(sx-view.tx)/view.scale, (sy-view.ty)/view.scale]; }
 
 function draw(){
   if(!ids) return;
   const vw=cv.width, vh=cv.height, s=view.scale;
-  const img = ctx.createImageData(vw, vh);
-  const buf = new Uint32Array(img.data.buffer);
-  const colX = new Int32Array(vw);
-  for(let sx=0;sx<vw;sx++){
-    const wx=(sx - view.tx)/s;
-    colX[sx] = wx<0||wx>=W ? -1 : (wx|0);
-  }
-  const paper = LUT[0];
+  const img=ctx.createImageData(vw,vh), buf=new Uint32Array(img.data.buffer);
+  const colX=new Int32Array(vw);
+  for(let sx=0;sx<vw;sx++){ const wx=(sx-view.tx)/s; colX[sx]=(wx<0||wx>=W)?-1:(wx|0); }
+  const paper=LUT[0];
   for(let sy=0;sy<vh;sy++){
-    const wy=(sy - view.ty)/s;
-    const base=(sy*vw);
-    if(wy<0||wy>=H){ buf.fill(paper, base, base+vw); continue; }
+    const wy=(sy-view.ty)/s, base=sy*vw;
+    if(wy<0||wy>=H){ buf.fill(paper,base,base+vw); continue; }
     const row=(wy|0)*W;
-    for(let sx=0;sx<vw;sx++){
-      const cx=colX[sx];
-      buf[base+sx] = cx<0 ? paper : LUT[ids[row+cx]];
+    for(let sx=0;sx<vw;sx++){ const cx=colX[sx]; buf[base+sx]=cx<0?paper:LUT[ids[row+cx]]; }
+  }
+  ctx.putImageData(img,0,0);
+  if(s>=6){
+    ctx.strokeStyle='rgba(90,70,50,.18)'; ctx.lineWidth=1; ctx.beginPath();
+    const x0=Math.floor(-view.tx/s), x1=Math.ceil((vw-view.tx)/s);
+    const y0=Math.floor(-view.ty/s), y1=Math.ceil((vh-view.ty)/s);
+    for(let x=x0;x<=x1;x++){ const px=Math.round(x*s+view.tx)+.5; ctx.moveTo(px,0); ctx.lineTo(px,vh); }
+    for(let y=y0;y<=y1;y++){ const py=Math.round(y*s+view.ty)+.5; ctx.moveTo(0,py); ctx.lineTo(vw,py); }
+    ctx.stroke();
+  }
+  if(bi>=0 && breaks[bi]){
+    const b=breaks[bi], s2=view.scale;
+    const cx=b.x*s2+view.tx, cy=b.y*s2+view.ty;
+    ctx.strokeStyle='#d02020'; ctx.lineWidth=2; ctx.beginPath();
+    ctx.moveTo(cx-16,cy); ctx.lineTo(cx+16,cy); ctx.moveTo(cx,cy-16); ctx.lineTo(cx,cy+16); ctx.stroke();
+    ctx.strokeStyle='rgba(208,32,32,.6)'; ctx.lineWidth=1; ctx.strokeRect(cx-4.5,cy-4.5,9,9);
+    // gap 的两端各画一个小圈
+    if(b.a && b.b){
+      for(const p of [b.a,b.b]){
+        const ax=p[0]*s2+view.tx, ay=p[1]*s2+view.ty;
+        ctx.beginPath(); ctx.arc(ax,ay,4,0,Math.PI*2); ctx.stroke();
+      }
     }
   }
-  ctx.putImageData(img, 0, 0);
-  // 网格（放大到 ≥6 px/texel 才画）
-  if(s>=6){
-    ctx.strokeStyle='rgba(90,70,50,.18)'; ctx.lineWidth=1;
-    const x0=Math.floor((-view.tx)/s), x1=Math.ceil((vw-view.tx)/s);
-    const y0=Math.floor((-view.ty)/s), y1=Math.ceil((vh-view.ty)/s);
-    ctx.beginPath();
-    for(let x=x0;x<=x1;x++){ const sx=Math.round(x*s+view.tx)+.5; ctx.moveTo(sx,0); ctx.lineTo(sx,vh); }
-    for(let y=y0;y<=y1;y++){ const sy=Math.round(y*s+view.ty)+.5; ctx.moveTo(0,sy); ctx.lineTo(vw,sy); }
-    ctx.stroke();
-  }
-  // 当前断点十字
-  if(bi>=0 && breaks[bi]){
-    const b=breaks[bi];
-    const sx=b.x*s+view.tx, sy=b.y*s+view.ty;
-    ctx.strokeStyle='#d02020'; ctx.lineWidth=2;
-    ctx.beginPath();
-    ctx.moveTo(sx-14,sy); ctx.lineTo(sx+14,sy);
-    ctx.moveTo(sx,sy-14); ctx.lineTo(sx,sy+14);
-    ctx.stroke();
-    ctx.strokeStyle='rgba(208,32,32,.55)'; ctx.lineWidth=1;
-    ctx.strokeRect(sx-3.5, sy-3.5, 7, 7);
-  }
-  // 连线预览
   if(lineA && mouseWorld){
-    const [ax,ay]=lineA, [bx,by]=mouseWorld;
     ctx.strokeStyle='rgba(45,93,128,.9)'; ctx.lineWidth=1; ctx.setLineDash([5,4]);
-    ctx.beginPath(); ctx.moveTo(ax*s+view.tx, ay*s+view.ty); ctx.lineTo(bx*s+view.tx, by*s+view.ty); ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(lineA[0]*s+view.tx,lineA[1]*s+view.ty);
+    ctx.lineTo(mouseWorld[0]*s+view.tx,mouseWorld[1]*s+view.ty); ctx.stroke(); ctx.setLineDash([]);
   }
   drawStatus();
 }
 
 let mouseWorld=null;
 function drawStatus(){
-  document.getElementById('sPos').textContent = mouseWorld ? `x ${Math.round(mouseWorld[0])}  y ${Math.round(mouseWorld[1])}` : '—';
-  document.getElementById('sZoom').textContent = `缩放 ${view.scale.toFixed(2)}×`;
-  document.getElementById('sEdit').textContent = edits.size ? `未保存 ${edits.size} 像素` : '未改';
+  document.getElementById('sPos').textContent = mouseWorld?`x ${Math.round(mouseWorld[0])} y ${Math.round(mouseWorld[1])}`:'—';
+  document.getElementById('sZoom').textContent = `缩放 ${view.scale.toFixed(1)}×`;
+  document.getElementById('sEdit').textContent = edits.size?`未保存 ${edits.size} 像素`:'未改';
+  document.getElementById('sSaved').textContent = lastSaved?`已存 ${lastSaved}`:'—';
   document.getElementById('curId').textContent = curId;
-  const m = meta[curId];
-  document.getElementById('curName').textContent = m ? (m.name || m.key || '') : '';
 }
 
-function setPixel(x, y, v){
+function setPixel(x,y,v){
   if(x<0||y<0||x>=W||y>=H) return;
-  const i=y*W+x;
-  if(ids[i]===v) return;
+  const i=y*W+x, old=ids[i];
+  if(old===v) return;
   ids[i]=v; edits.set(i,v);
+  batchLog.push({x,y,old,new:v,ts:Date.now(),break:bi,kind:breaks[bi]?breaks[bi].kind:''});
+  scheduleSave();
 }
 
-// 4 连通阶梯：从 a 到 b，保证只走正交
 function stairLine(x0,y0,x1,y1,cb){
-  let x=x0,y=y0;
-  cb(x,y);
-  let dx=Math.sign(x1-x0), dy=Math.sign(y1-y0);
-  while(x!==x1 || y!==y1){
-    if(x!==x1 && (y===y1 || Math.abs(x1-x)>Math.abs(y1-y)*0.5)){ x+=dx; }
-    else if(y!==y1){ y+=dy; }
-    else { x+=dx; }
+  let x=x0,y=y0; cb(x,y);
+  const dx=Math.sign(x1-x0), dy=Math.sign(y1-y0);
+  while(x!==x1||y!==y1){
+    if(x!==x1&&(y===y1||Math.abs(x1-x)>=Math.abs(y1-y))) x+=dx;
+    else if(y!==y1) y+=dy;
+    else x+=dx;
     cb(x,y);
   }
 }
 
-function paintAt(wx, wy){
-  const x=Math.floor(wx), y=Math.floor(wy);
-  setPixel(x,y, tool==='erase'?0:curId);
-}
+function paintAt(x,y){ setPixel(x,y, tool==='erase'?0:curId); }
 
-// ---------- 取数据 ----------
+// ---------- 载入 ----------
 async function boot(){
   toast('读取水体像素…');
-  const [raw, mres, bres] = await Promise.all([
+  const [raw,mres,bres] = await Promise.all([
     fetch('/api/water/raw',{cache:'no-store'}),
     fetch('/api/water/meta',{cache:'no-store'}),
     fetch('/api/water/breaks',{cache:'no-store'})
   ]);
-  W = +raw.headers.get('X-W'); H = +raw.headers.get('X-H');
-  if(!W||!H) throw new Error('缺少 X-W/X-H 头');
-  const buf = new Uint8Array(await raw.arrayBuffer());
-  ids = buf;
-  const mj = await mres.json();
+  W=+raw.headers.get('X-W'); H=+raw.headers.get('X-H');
+  ids=new Uint8Array(await raw.arrayBuffer());
+  const mj=await mres.json();
   for(const r of (mj.rows||[])) meta[+r.id]=r;
-  const bj = await bres.json();
-  breaks = bj.breaks||[];
-  buildLUT();
-  renderList();
-  fitAll();
-  toast(`已载入 ${W}×${H}，断点 ${breaks.length}`);
+  breaks=(await bres.json()).breaks||[];
+  buildLUT(); fillIdSelect(); renderList(); loadLog();
+  fitAll(); toast(`已载入 ${W}×${H} · 断点 ${breaks.length}`);
 }
 
-function fitAll(){ view.scale=Math.min(cv.width/W, cv.height/H)*0.95;
-  view.tx=(cv.width - W*view.scale)/2; view.ty=(cv.height - H*view.scale)/2; draw(); }
+function fillIdSelect(){
+  const sel=document.getElementById('idSel');
+  const opts=[];
+  for(let i=1;i<=182;i++){
+    const m=meta[i]; if(!m) continue;
+    opts.push(`<option value="${i}">${i} ${m.name||m.key||''}</option>`);
+  }
+  sel.innerHTML=opts.join('');
+  sel.value=String(curId);
+}
 
+function fitAll(){ view.scale=Math.min(cv.width/W,cv.height/H)*0.95;
+  view.tx=(cv.width-W*view.scale)/2; view.ty=(cv.height-H*view.scale)/2; draw(); }
+
+// 飞断点：自动把画笔设成那条河（这就是"选色更智能"）
 function goBreak(i){
   if(!breaks.length) return;
-  bi = (i+breaks.length)%breaks.length;
+  bi=(i+breaks.length)%breaks.length;
   const b=breaks[bi];
-  view.scale = 8;
-  view.tx = cv.width/2 - b.x*view.scale;
-  view.ty = cv.height/2 - b.y*view.scale;
+  if(b.river && meta[b.river]){ curId=b.river; document.getElementById('idSel').value=String(curId); }
+  view.scale=JUMP_SCALE;
+  view.tx=cv.width/2-b.x*view.scale; view.ty=cv.height/2-b.y*view.scale;
   renderList(); draw();
-  toast(`${bi+1}/${breaks.length} · ${b.kind} · ${b.name||('河 '+b.river)} · 差 ${b.d||'?'} texel`);
+  toast(`${bi+1}/${breaks.length} · ${b.kind==='gap'?'断口':'悬空'} · ${b.name||('河 '+b.river)} · 差 ${b.d??'?'} texel`);
 }
 
-// ---------- 清单 ----------
 function renderList(){
-  document.getElementById('nBreak').textContent = breaks.length;
+  document.getElementById('nBreak').textContent=breaks.length;
   const list=document.getElementById('list');
-  list.innerHTML = breaks.map((b,i)=>{
-    const cls=['row']; if(i===bi) cls.push('cur'); if(done.has(i)) cls.push('done');
-    const tag=b.kind==='gap'?'断口':'悬空';
+  list.innerHTML=breaks.map((b,i)=>{
+    const cls=['row']; if(i===bi)cls.push('cur'); if(done.has(i))cls.push('done');
     return `<div class="${cls.join(' ')}" data-i="${i}">
-      <span><span class="tag">${tag}</span> ${b.name||('河'+(b.river))}</span>
+      <span><span class="tag">${b.kind==='gap'?'断口':'悬空'}</span> ${b.name||('河'+b.river)}</span>
       <span class="k">${b.d} texel</span></div>`;
   }).join('');
   list.querySelectorAll('.row').forEach(el=>{
     el.onclick=()=>goBreak(+el.dataset.i);
     el.oncontextmenu=(e)=>{ e.preventDefault(); const i=+el.dataset.i;
       done.has(i)?done.delete(i):done.add(i);
-      localStorage.setItem('water.done', JSON.stringify([...done])); renderList(); };
+      localStorage.setItem('water.done',JSON.stringify([...done])); renderList(); };
   });
 }
 
-// ---------- 交互 ----------
-let drag=null;
-cv.addEventListener('wheel', e=>{
-  e.preventDefault();
-  const dpr=Math.min(2, window.devicePixelRatio||1);
-  const mx=e.clientX*dpr, my=e.clientY*dpr;
-  const [wx,wy]=screenToWorld(mx,my);
-  const k = e.deltaY<0 ? 1.25 : 0.8;
-  view.scale = Math.min(64, Math.max(0.05, view.scale*k));
-  view.tx = mx - wx*view.scale; view.ty = my - wy*view.scale;
-  draw();
-},{passive:false});
+async function loadLog(){
+  try{
+    const j=await (await fetch('/api/water/log',{cache:'no-store'})).json();
+    const items=(j.items||[]).slice(-30).reverse();
+    const box=document.getElementById('logList');
+    if(!items.length){ box.innerHTML='<div class="log">还没有修改。</div>'; return; }
+    box.innerHTML=items.map(it=>`<div class="log"><b>${it.kind==='gap'?'接断口':(it.kind?'修悬空':'画')}</b>
+      ${it.name||('河'+it.river)} (${it.x},${it.y}) ${it.old}→${it.new}
+      <span class="k">${new Date(it.ts||Date.now()).toLocaleTimeString()}</span></div>`).join('');
+  }catch(_){}
+}
 
-cv.addEventListener('pointerdown', e=>{
-  const dpr=Math.min(2, window.devicePixelRatio||1);
-  const mx=e.clientX*dpr, my=e.clientY*dpr;
-  const [wx,wy]=screenToWorld(mx,my);
-  if(e.button===1 || e.button===2 || e.shiftKey){
-    drag={type:'pan', mx, my, tx:view.tx, ty:view.ty}; return;
-  }
-  if(tool==='pick'){
-    const x=Math.floor(wx), y=Math.floor(wy);
-    if(x>=0&&y>=0&&x<W&&y<H){ curId=ids[y*W+x]; toast('取到 id '+curId); drawStatus(); }
-    return;
-  }
-  if(tool==='line'){
-    const p=[Math.floor(wx), Math.floor(wy)];
-    if(!lineA){ lineA=p; toast('起点已设，再点终点（Esc 取消）'); draw(); }
-    else { stairLine(lineA[0],lineA[1],p[0],p[1],(x,y)=>setPixel(x,y,curId));
-      lineA=null; draw(); }
-    return;
-  }
-  drag={type:'paint', lx:Math.floor(wx), ly:Math.floor(wy)};
-  paintAt(wx,wy); draw();
-});
+// ---------- 自动存盘 ----------
+function scheduleSave(){
+  clearTimeout(pending);
+  pending=setTimeout(save, AUTOSAVE_MS);
+  drawStatus();
+}
 
-cv.addEventListener('pointermove', e=>{
-  const dpr=Math.min(2, window.devicePixelRatio||1);
-  const mx=e.clientX*dpr, my=e.clientY*dpr;
-  const [wx,wy]=screenToWorld(mx,my);
-  mouseWorld=[wx,wy];
-  if(!drag){ if(tool==='line'&&lineA) draw(); else drawStatus(); return; }
-  if(drag.type==='pan'){
-    view.tx=drag.tx+(mx-drag.mx); view.ty=drag.ty+(my-drag.my); draw(); return;
-  }
-  if(drag.type==='paint'){
-    const x=Math.floor(wx), y=Math.floor(wy);
-    stairLine(drag.lx, drag.ly, x, y, (px,py)=>paintAt(px+0.5,py+0.5));
-    drag.lx=x; drag.ly=y; draw();
-  }
-});
-
-addEventListener('pointerup', ()=>{ drag=null; });
-cv.addEventListener('contextmenu', e=>e.preventDefault());
-
-addEventListener('keydown', e=>{
-  if(e.target.tagName==='INPUT') return;
-  if(e.key==='Enter'){ e.preventDefault(); goBreak(e.shiftKey?bi-1:bi+1); }
-  if(e.key==='Escape'){ lineA=null; draw(); }
-  if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='s'){ e.preventDefault(); save(); }
-  if(e.key==='0'){ fitAll(); }
-});
-
-// ---------- 存盘 ----------
 async function save(){
-  if(!edits.size){ toast('没有改动'); return; }
-  const body={ edits:[...edits.entries()].map(([i,v])=>[i%W, Math.floor(i/W), v]) };
+  if(!edits.size){ return; }
+  const editsArr=[...edits.entries()].map(([i,v])=>[i%W,Math.floor(i/W),v]);
+  const logArr=batchLog.map(it=>Object.assign({
+    river:curId, name:(meta[curId]||{}).name||''
+  }, it));
+  const undo=batchLog.map(it=>[it.x,it.y,it.old]);
   document.getElementById('sEdit').textContent='保存中…';
   try{
     const r=await fetch('/api/water/save',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(body)});
+      body:JSON.stringify({edits:editsArr, log:logArr})});
     const j=await r.json();
-    if(!r.ok || j.error) throw new Error(j.error||('HTTP '+r.status));
-    edits.clear(); toast('已保存 '+j.applied+' 像素');
+    if(!r.ok||j.error) throw new Error(j.error||('HTTP '+r.status));
+    edits.clear(); batchLog.length=0; lastBatch=undo;
+    lastSaved=new Date().toLocaleTimeString();
+    loadLog();
   }catch(err){ toast('保存失败：'+err.message); }
   drawStatus();
 }
 
+async function undoLast(){
+  if(!lastBatch||!lastBatch.length){ toast('没有可撤销的批次'); return; }
+  setBusy(true);
+  try{
+    const r=await fetch('/api/water/save',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({edits:lastBatch, log:lastBatch.map(([x,y,v])=>({x,y,old:null,new:v,ts:Date.now(),kind:'undo'}))})});
+    const j=await r.json();
+    if(!r.ok||j.error) throw new Error(j.error||'');
+    for(const [x,y,v] of lastBatch){ const i=y*W+x; if(i>=0&&i<ids.length) ids[i]=v; }
+    toast('已撤销上一批（'+lastBatch.length+' 像素）');
+    lastBatch=null; loadLog(); draw();
+  }catch(err){ toast('撤销失败：'+err.message); }
+  finally{ setBusy(false); }
+}
+function setBusy(v){ document.getElementById('bUndo').disabled=!!v; }
+
+// ---------- 交互 ----------
+let drag=null;
+cv.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const mx=e.clientX,my=e.clientY;
+  const [wx,wy]=screenToWorld(mx,my);
+  view.scale=Math.min(64,Math.max(0.05,view.scale*(e.deltaY<0?1.25:0.8)));
+  view.tx=mx-wx*view.scale; view.ty=my-wy*view.scale; draw();
+},{passive:false});
+
+cv.addEventListener('pointerdown',e=>{
+  const mx=e.clientX,my=e.clientY,[wx,wy]=screenToWorld(mx,my);
+  if(e.button===1||e.button===2||e.shiftKey){ drag={type:'pan',mx,my,tx:view.tx,ty:view.ty}; return; }
+  if(tool==='pick'){
+    const x=Math.floor(wx),y=Math.floor(wy);
+    if(x>=0&&y>=0&&x<W&&y<H){
+      curId=ids[y*W+x]; document.getElementById('idSel').value=String(curId);
+      toast('取到 id '+curId+' '+(meta[curId]?meta[curId].name:'')); drawStatus();
+    }
+    return;
+  }
+  if(tool==='line'){
+    const p=[Math.floor(wx),Math.floor(wy)];
+    if(!lineA){ lineA=p; toast('起点已设，再点终点（Esc 取消）'); draw(); }
+    else{ stairLine(lineA[0],lineA[1],p[0],p[1],(x,y)=>setPixel(x,y,curId)); lineA=null; draw(); }
+    return;
+  }
+  drag={type:'paint',lx:Math.floor(wx),ly:Math.floor(wy)};
+  paintAt(Math.floor(wx),Math.floor(wy)); draw();
+});
+
+cv.addEventListener('pointermove',e=>{
+  const mx=e.clientX,my=e.clientY,[wx,wy]=screenToWorld(mx,my);
+  mouseWorld=[wx,wy];
+  if(!drag){ if(tool==='line'&&lineA) draw(); else drawStatus(); return; }
+  if(drag.type==='pan'){ view.tx=drag.tx+(mx-drag.mx); view.ty=drag.ty+(my-drag.my); draw(); return; }
+  if(drag.type==='paint'){
+    const x=Math.floor(wx),y=Math.floor(wy);
+    stairLine(drag.lx,drag.ly,x,y,(px,py)=>setPixel(px,py, tool==='erase'?0:curId));
+    drag.lx=x; drag.ly=y; draw();
+  }
+});
+addEventListener('pointerup',()=>{ drag=null; });
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+
+addEventListener('keydown',e=>{
+  const t=e.target;
+  if(t && (t.tagName==='INPUT'||t.tagName==='SELECT'||t.tagName==='TEXTAREA')){
+    if(e.key==='Escape') t.blur();
+    return;
+  }
+  if(e.key==='Enter'){ e.preventDefault(); goBreak(e.shiftKey?bi-1:bi+1); }
+  if(e.key==='Escape'){ lineA=null; draw(); }
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){ e.preventDefault(); save(); }
+  if(e.key==='0'){ fitAll(); }
+});
+
 document.getElementById('bSave').onclick=save;
+document.getElementById('bUndo').onclick=undoLast;
 document.getElementById('bNext').onclick=()=>goBreak(bi+1);
 document.getElementById('bPrev').onclick=()=>goBreak(bi-1);
+document.getElementById('idSel').onchange=e=>{
+  curId=+e.target.value; e.target.blur(); drawStatus();
+};
 for(const [id,t] of [['tPaint','paint'],['tErase','erase'],['tPick','pick'],['tLine','line']]){
   document.getElementById(id).onclick=()=>{
     tool=t; lineA=null;
-    for(const k of ['tPaint','tErase','tPick','tLine']) document.getElementById(k).classList.toggle('on', k===id);
-    cv.style.cursor = t==='pick'?'copy':'crosshair';
-    draw();
+    for(const k of ['tPaint','tErase','tPick','tLine']) document.getElementById(k).classList.toggle('on',k===id);
+    cv.style.cursor=t==='pick'?'copy':'crosshair'; draw();
   };
 }
-addEventListener('resize', resize);
+addEventListener('resize',resize);
 resize();
-boot().then(()=>{ goBreak(-1+1); }).catch(err=>toast('载入失败：'+err.message));
+boot().then(()=>goBreak(0)).catch(err=>toast('载入失败：'+err.message));
 </script>
 </body>
 </html>

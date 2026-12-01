@@ -119,7 +119,7 @@ function draw(){
   }
   if(bi>=0 && breaks[bi]){
     const b=breaks[bi], s2=view.scale;
-    const cx=b.x*s2+view.tx, cy=b.y*s2+view.ty;
+    const cx=b.rx*s2+view.tx, cy=b.ry*s2+view.ty;
     ctx.strokeStyle='#d02020'; ctx.lineWidth=2; ctx.beginPath();
     ctx.moveTo(cx-16,cy); ctx.lineTo(cx+16,cy); ctx.moveTo(cx,cy-16); ctx.lineTo(cx,cy+16); ctx.stroke();
     ctx.strokeStyle='rgba(208,32,32,.6)'; ctx.lineWidth=1; ctx.strokeRect(cx-4.5,cy-4.5,9,9);
@@ -141,7 +141,7 @@ function draw(){
 
 let mouseWorld=null;
 function drawStatus(){
-  document.getElementById('sPos').textContent = mouseWorld?`x ${Math.round(mouseWorld[0])} y ${Math.round(mouseWorld[1])}`:'—';
+  document.getElementById('sPos').textContent = mouseWorld?`像素 x ${Math.round(mouseWorld[0])} y ${Math.round(mouseWorld[1])}`:'—';
   document.getElementById('sZoom').textContent = `缩放 ${view.scale.toFixed(1)}×`;
   document.getElementById('sEdit').textContent = edits.size?`未保存 ${edits.size} 像素`:'未改';
   document.getElementById('sSaved').textContent = lastSaved?`已存 ${lastSaved}`:'—';
@@ -183,6 +183,13 @@ async function boot(){
   const mj=await mres.json();
   for(const r of (mj.rows||[])) meta[+r.id]=r;
   breaks=(await bres.json()).breaks||[];
+  // 断点坐标是世界坐标（9101×8509），编辑器画布是栅格坐标（8192×7659），必须换算
+  const kx=W/9101, ky=H/8509;
+  for(const b of breaks){
+    b.rx=b.x*kx; b.ry=b.y*ky;
+    if(b.a) b.a=[b.a[0]*kx,b.a[1]*ky];
+    if(b.b) b.b=[b.b[0]*kx,b.b[1]*ky];
+  }
   buildLUT(); fillIdSelect(); renderList(); loadLog();
   fitAll(); toast(`已载入 ${W}×${H} · 断点 ${breaks.length}`);
 }
@@ -208,7 +215,7 @@ function goBreak(i){
   const b=breaks[bi];
   if(b.river && meta[b.river]){ curId=b.river; document.getElementById('idSel').value=String(curId); }
   view.scale=JUMP_SCALE;
-  view.tx=cv.width/2-b.x*view.scale; view.ty=cv.height/2-b.y*view.scale;
+  view.tx=cv.width/2-b.rx*view.scale; view.ty=cv.height/2-b.ry*view.scale;
   renderList(); draw();
   toast(`${bi+1}/${breaks.length} · ${b.kind==='gap'?'断口':'悬空'} · ${b.name||('河 '+b.river)} · 差 ${b.d??'?'} texel`);
 }

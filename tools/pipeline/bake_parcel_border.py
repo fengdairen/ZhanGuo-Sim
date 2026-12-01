@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """烘焙边界：掩码（三通道）+ 国界颜色（两国国色混合压暗）
 
 设计参考：
@@ -43,8 +43,7 @@ WIDTH = 12288          # 1.3x 上限下每 texel ≈0.9 世界像素，够用且
 SS = 3
 RIVER_TOL = 2.6        # 世界 px：边界线段到河心 < 河宽/2 + tol 才算"沿河"
 RIVER_PARALLEL = 0.57  # sin(35°)：边界方向与河方向夹角小于 35° 才算"沿河"
-RIVER_MODE = 'internal'  # 沿河处理：all=国界也不画 / internal=只压掉同国地块线 / none=不处理
-BANK_LINE = False      # 河岸细线（1x 下基本被河带描边吞掉，默认关）
+RIVER_MODE = 'center'  # center=河带整段抹掉+国界改从河心线画 / internal=只压同国线 / all=国界也不画 / none=不处理
 BANK_OFFSET = 1.6      # 世界 px：从河缘再外推多少（要大于河带描边 0.75，否则压在河上）
 BANK_WIDTH = 2.6       # 世界 px：河岸国界线宽
 
@@ -210,22 +209,14 @@ def offset_polyline(pts, side, dist):
 
 
 def main() -> int:
-    global BANK_LINE, BANK_OFFSET, RIVER_TOL, RIVER_MODE
+    global RIVER_TOL, RIVER_MODE
     ap = argparse.ArgumentParser()
-    ap.add_argument('--river-mode', choices=['all', 'internal', 'none'], default=RIVER_MODE)
-    ap.add_argument('--bank', action='store_true')
+    ap.add_argument('--river-mode', choices=['center', 'internal', 'all', 'none'], default=RIVER_MODE)
     ap.add_argument('--no-river', action='store_true')
-    ap.add_argument('--bank-offset', type=float, default=BANK_OFFSET)
-    ap.add_argument('--no-bank', action='store_true')
     args = ap.parse_args()
     RIVER_MODE = 'none' if args.no_river else args.river_mode
     if RIVER_MODE == 'none':
         RIVER_TOL = -1e9
-    if args.bank:
-        BANK_LINE = True
-    if args.no_bank:
-        BANK_LINE = False
-    BANK_OFFSET = args.bank_offset
     t0 = time.time()
     meta = json.loads((ASSETS / "parcel_meta.txt").read_text(encoding="utf-8"))
     canvas = meta["canvas"]
@@ -333,45 +324,62 @@ def main() -> int:
 
     riv_idx = RiverIndex(load_rivers())
 
-    def stamp_banks():
-        """沿河国界：直接从**河中心线**向两侧各偏一条，保证两岸都有、线宽均匀。
+    def classify_river(r):
+        """沿河逐点判定两岸归属：nat=国界，in=同国，None=海/湖/野地。"""
+        pts = r["pts"]
+        ww_r = r["width"]
+        n = len(pts)
+        cls, own_pairs = [], []
+        for i in range(n):
+            x, y = pts[i]
+            if i == 0:
+                dx, dy = pts[1][0] - x, pts[1][1] - y
+            elif i == n - 1:
+                dx, dy = x - pts[-2][0], y - pts[-2][1]
+            else:
+                dx, dy = pts[i + 1][0] - pts[i - 1][0], pts[i + 1][1] - pts[i - 1][1]
+            L = (dx * dx + dy * dy) ** 0.5 or 1.0
+            nx, ny = -dy / L, dx / L
+            d = ww_r * 0.5 + 1.5
+            nL = owner_at(x + nx * d, y + ny * d)
+            nR = owner_at(x - nx * d, y - ny * d)
+            own_pairs.append((nL, nR))
+            if nL == -2 or nR == -2 or (nL <= 0 and nR <= 0):
+                cls.append(None)
+            elif nL == nR:
+                cls.append("in")
+            else:
+                cls.append("nat")
+        return cls, own_pairs, pts, ww_r
 
-        不沿地块 ring 走——ring 是 RDP 简化过的（离河心最多 2.5 px），偏移量会忽大忽小，
-        而且只有一侧的 ring 覆盖到那段河时才会画，才会出现"一岸有一岸没有"。
+    def build_band():
+        """河谷带（河道 + 2 世界 px）：把 ring 画进河里的线全部抹掉。
+
+        为什么必须按"带"抹而不是按 ring 线段判：同一个河界，两侧的 ring 不是同一条线
+        ——一侧是河心线，另一侧是面重算后 RDP 简化过的环（最多偏 2.5 px）。
+        逐环判"是否沿河"必然一边中一边不中，就是"一岸有描边一岸没有"的根因。
         """
-        n_runs = n_drawn = 0
-        n_vert = n_nat = n_short = 0
-        tot_len = 0.0
+        img = Image.new("L", (w, h), 0)
+        dr = ImageDraw.Draw(img)
+        cimg = Image.new("L", (cs, ch), 0)
+        cdr = ImageDraw.Draw(cimg)
         for r in load_rivers():
             pts = r["pts"]
-            ww_r = r["width"]
-            n = len(pts)
-            if n < 2:
+            if len(pts) < 2:
                 continue
-            cls = []
-            own_pairs = []
-            for i in range(n):
-                x, y = pts[i]
-                if i == 0:
-                    dx, dy = pts[1][0] - x, pts[1][1] - y
-                elif i == n - 1:
-                    dx, dy = x - pts[-2][0], y - pts[-2][1]
-                else:
-                    dx, dy = pts[i + 1][0] - pts[i - 1][0], pts[i + 1][1] - pts[i - 1][1]
-                L = (dx * dx + dy * dy) ** 0.5 or 1.0
-                nx, ny = -dy / L, dx / L
-                d = ww_r * 0.5 + 1.5
-                nL = owner_at(x + nx * d, y + ny * d)
-                nR = owner_at(x - nx * d, y - ny * d)
-                own_pairs.append((nL, nR))
-                n_vert += 1
-                if nL == -2 or nR == -2 or (nL <= 0 and nR <= 0):
-                    cls.append(None)
-                elif nL == nR:
-                    cls.append("in")
-                else:
-                    cls.append("nat")
-                    n_nat += 1
+            pad = r["width"] + 4.0
+            dr.line([(x * scale, y * scale) for x, y in pts], fill=255,
+                    width=max(1, int(round(pad * scale))), joint="curve")
+            cdr.line([(x * cscale, y * cscale) for x, y in pts], fill=255,
+                     width=max(1, int(round(pad * cscale))), joint="curve")
+        return np.asarray(img) > 0, np.asarray(cimg) > 0
+
+    def paint_river_borders():
+        """沿河国界：**从河心线**画核心+晕边（偏移 0），两岸天然对称。"""
+        n_runs = n_drawn = 0
+        for r in load_rivers():
+            cls, own_pairs, pts, ww_r = classify_river(r)
+            n = len(pts)
             i = 0
             while i < n:
                 if cls[i] != "nat":
@@ -383,31 +391,23 @@ def main() -> int:
                 seg = pts[i:j + 1]
                 length = sum(((seg[k + 1][0] - seg[k][0]) ** 2 +
                               (seg[k + 1][1] - seg[k][1]) ** 2) ** 0.5 for k in range(len(seg) - 1))
-                if len(seg) < 2 or length < 8.0:
-                    n_short += 1
                 if len(seg) >= 2 and length >= 8.0:
                     n_runs += 1
-                    tot_len += length
-                    off = (ww_r * 0.5 + BANK_OFFSET) * scale
-                    w_bank = max(1.0, BANK_WIDTH * scale)
+                    line = [(x * scale, y * scale) for x, y in seg]
+                    stamp(mask_nat, line, w_nat, A_NATIONAL)
+                    stamp(mask_halo, line, w_halo, A_HALO)
+                    n_drawn += 1
                     nL, nR = own_pairs[(i + j) // 2]
                     a_ok = 0 < nL < 256
                     b_ok = 0 < nR < 256
-                    rgb = None
                     if a_ok or b_ok:
                         col = (palette[nL if a_ok else nR] +
                                palette[nR if b_ok else nL]) * 0.5 * DARKEN
                         rgb = tuple(int(max(0, min(1, v)) * 255) for v in col)
-                    for side in (1, -1):
-                        line = offset_polyline([(x * scale, y * scale) for x, y in seg], side, off)
-                        stamp(mask_nat, line, w_bank, A_NATIONAL)
-                        n_drawn += 1
-                        if rgb is not None:
-                            color_dr.line([(x * cscale, y * cscale) for x, y in line],
-                                          fill=rgb, width=max(1, int(round(4.0 * px_c))),
-                                          joint="curve")
+                        color_dr.line([(x * cscale, y * cscale) for x, y in seg],
+                                      fill=rgb, width=max(1, int(round(15.0 * px_c))),
+                                      joint="curve")
                 i = j + 1
-        print(f"bank classify: verts {n_vert} nat {n_nat} runs {n_runs} short {n_short} total_len_world {tot_len:.0f}")
         return n_runs, n_drawn
 
     drawn = 0
@@ -490,12 +490,18 @@ def main() -> int:
                     drawn += 1
                 i = j + 1
 
-    if BANK_LINE:
-        n_runs, n_lines = stamp_banks()
-        banks = n_lines
-        print(f"river bank runs {n_runs}  lines {n_lines}")
-    print(f"polylines drawn {drawn}  river-suppressed {suppressed}  bank-lines {banks}  "
-          f"{time.time()-t0:.1f}s")
+    if RIVER_MODE == "center":
+        band, cband = build_band()
+        mask_in[band] = 0
+        mask_nat[band] = 0
+        mask_halo[band] = 0
+        carr = np.asarray(color_img).copy()
+        carr[cband] = 0
+        color_img = Image.fromarray(carr, "RGB")
+        color_dr = ImageDraw.Draw(color_img)
+        n_runs, n_lines = paint_river_borders()
+        print(f"river band cleared  river-border runs {n_runs}")
+    print(f"polylines drawn {drawn}  river-suppressed {suppressed}  {time.time()-t0:.1f}s")
 
 
     rgb = np.zeros((h, w, 3), dtype=np.uint8)

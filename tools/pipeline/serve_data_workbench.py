@@ -133,6 +133,9 @@ VEC = ROOT / "data" / "map" / "vector"
 CITY_STATE = ROOT / "data" / "map" / "_editor" / "city_state.json"
 CITY_BACKUP = ROOT / "data" / "map" / "_editor" / "_backup"
 BORDERS = ROOT / "data" / "map" / "borders.json"
+WATER_ID = ROOT / "src/ZhanGuo.Map/assets/map/water_id_8192.png.bin"
+WATER_BAK = ROOT / "data" / "map" / "water" / "_backup"
+WATER_BREAKS = ROOT / "data" / "map" / "water" / "water_breaks.json"
 NATIONS = ROOT / "data" / "map" / "nations.json"
 BORDERS_BACKUP = ROOT / "data" / "map" / "_editor" / "_backup"
 OWNERSHIP = ROOT / "data" / "map" / "ownership.csv"
@@ -346,6 +349,34 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(json.loads(BORDERS.read_text(encoding="utf-8-sig")))
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/water/raw"):
+            try:
+                from PIL import Image
+                if not WATER_ID.exists():
+                    return self._json({"error": "water_id 不存在，先跑 bake_water_id.py"}, 404)
+                im = Image.open(WATER_ID).convert("L")
+                return self._raw(im.tobytes(), "application/octet-stream",
+                                 {"X-W": im.size[0], "X-H": im.size[1]})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/water/meta"):
+            try:
+                import csv as _csv
+                rows = []
+                p = ROOT / "data/map/water/water_meta.csv"
+                if p.exists():
+                    with p.open(encoding="utf-8") as fh:
+                        rows = list(_csv.DictReader(fh))
+                return self._json({"rows": rows})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/water/breaks"):
+            try:
+                if not WATER_BREAKS.exists():
+                    return self._json({"breaks": [], "count": 0})
+                return self._json(json.loads(WATER_BREAKS.read_text(encoding="utf-8")))
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/map/load"):
             try:
                 if not CITY_STATE.exists():
@@ -374,7 +405,50 @@ class Handler(SimpleHTTPRequestHandler):
             self.path = "/river-editor/river_editor.html"
         return super().do_GET()
 
+    def _raw(self, body: bytes, ctype: str = "application/octet-stream", extra: dict | None = None):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, str(v))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self):
+        if self.path.startswith("/api/water/save"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                edits = data.get("edits") or []
+                if not isinstance(edits, list):
+                    return self._json({"error": "edits 必须是数组"}, 400)
+                from PIL import Image
+                import numpy as np
+                img = Image.open(WATER_ID)
+                arr = np.array(img, dtype=np.uint8)
+                h, w = arr.shape
+                applied = 0
+                for e in edits:
+                    try:
+                        x, y, vid = int(e[0]), int(e[1]), int(e[2])
+                    except Exception:
+                        continue
+                    if 0 <= x < w and 0 <= y < h and 0 <= vid < 256:
+                        arr[y, x] = vid
+                        applied += 1
+                WATER_BAK.mkdir(parents=True, exist_ok=True)
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                (WATER_BAK / f"water_id-{stamp}.png.bin").write_bytes(WATER_ID.read_bytes())
+                olds = sorted(WATER_BAK.glob("water_id-*.png.bin"))
+                for p in olds[:-30]:
+                    p.unlink(missing_ok=True)
+                tmp = WATER_ID.with_suffix(WATER_ID.suffix + ".tmp")
+                Image.fromarray(arr, "L").save(tmp, format="PNG", optimize=True)
+                os.replace(tmp, WATER_ID)
+                return self._json({"ok": True, "applied": applied})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/factions/save"):
             try:
                 n = int(self.headers.get("Content-Length") or 0)

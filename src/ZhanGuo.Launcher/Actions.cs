@@ -142,6 +142,8 @@ public static class Actions
             // ---------------- 编辑器（网页，保留） ----------------
             new(GroupEditors, "地图工序看板", "横着的一条流水线：画地块 → 分配 → 烘焙 → 距离场 → 同步 → 启动，哪格落后点哪格。",
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/pipeline.html") }),
+            new(GroupEditors, "水体像素编辑器", "河/湖/海岸的像素画布：画笔/橡皮/吸管/正交连线；Enter 飞下一处存疑断点，Ctrl+S 存盘。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/water_editor.html") }),
             new(GroupEditors, "边界 / 地块编辑器", "画地块的地方（当前主战场）；生成地块后会弹窗用城内城邑命名。",
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/border_editor.html") }),
             new(GroupEditors, "地块归属控制台", "选国家 → 左键单击/滑动分配，右键单击取消，右键/中键拖动平移。",

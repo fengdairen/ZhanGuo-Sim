@@ -34,6 +34,7 @@ BORDERS = REPO / "data/map/borders.json"
 OWNERS = REPO / "src/ZhanGuo.Map/assets/map/parcel_owners.csv"  # 含 nation_index
 NATIONS = REPO / "data/map/nations.json"
 LAKES = REPO / "data/map/vector/lakes_drawn.json"
+SEA = REPO / "data/map/vector/sea_from_coast.json"
 
 WIDTH = 12288          # 1.3x 上限下每 texel ≈0.9 世界像素，够用且省显存
 SS = 3
@@ -80,6 +81,28 @@ def in_poly(x: float, y: float, ring: np.ndarray) -> bool:
             inside = not inside
         j = i
     return inside
+
+
+def build_water_grid(canvas, size=1024):
+    """海面多边形栅格化成 1024 宽的布尔网格：用来区分"海"和"未划分地块的陆地"。"""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    grid = np.zeros((size, round(canvas[1] * size / canvas[0])), dtype=bool)
+    if not SEA.exists():
+        return grid
+    ring = json.loads(SEA.read_text(encoding="utf-8"))
+    if isinstance(ring, dict):
+        ring = ring.get("ring") or ring.get("pts") or []
+    if not ring:
+        return grid
+    if isinstance(ring[0], (int, float)):
+        ring = list(zip(ring[0::2], ring[1::2]))       # 扁平 [x,y,x,y,...]
+    elif isinstance(ring[0][0], (list, tuple)):
+        ring = max(ring, key=len)                       # [[[x,y],...]] 取最大多边形
+    sc = size / canvas[0]
+    img = Image.new("1", (size, grid.shape[0]), 0)
+    ImageDraw.Draw(img).polygon([(p[0] * sc, p[1] * sc) for p in ring], fill=1)
+    return np.asarray(img, dtype=bool)
 
 
 def dilate(mask: np.ndarray) -> np.ndarray:
@@ -131,6 +154,9 @@ def main() -> int:
             if len(hx) == 6:
                 palette[i] = [int(hx[j:j + 2], 16) / 255.0 for j in (0, 2, 4)]
 
+    water = build_water_grid(canvas)
+    wh, ww = water.shape
+
     lakes = load_lakes()
     claims = [c for c in json.loads(BORDERS.read_text(encoding="utf-8"))["claims"] if c.get("ring")]
     print(f"claims {len(claims)} lakes {len(lakes)}")
@@ -156,8 +182,13 @@ def main() -> int:
         if tx < 0 or ty < 0 or tx >= id_w or ty >= id_h:
             return -1
         pid = int(ids[ty, tx])
-        if pid <= 0 or pid >= 1500:
-            return -2          # 水/湖：不画陆地国界
+        if pid >= 1500:
+            return -2          # 湖
+        if pid <= 0:
+            # ID=0 既可能是海，也可能是"还没画地块的陆地"：查水陆网格
+            gx = min(ww - 1, max(0, int(wx / canvas[0] * ww)))
+            gy = min(wh - 1, max(0, int(wy / canvas[1] * wh)))
+            return -2 if water[gy, gx] else 0
         return int(lut[pid])   # 0 = 陆地无主（野地）
 
     def stamp(target: np.ndarray, pts: list[tuple[float, float]], width: float, alpha: int):
@@ -200,14 +231,14 @@ def main() -> int:
                 nL = owner_at(mx + nx * 4.0, my + ny * 4.0)
                 nR = owner_at(mx - nx * 4.0, my - ny * 4.0)
                 near.append((nL, nR))
-                if nL == -2 and nR == -2:
-                    cls.append(None)                 # 两侧都是水：不画
-                elif nL == -2 or nR == -2:
-                    cls.append(None)                 # 江河湖海岸：交给海岸线/水系
-                elif nL == nR and nL > 0:
+                if nL == -2 or nR == -2:
+                    cls.append(None)                 # 任一侧是海/湖：交给海岸线与水系
+                elif nL <= 0 and nR <= 0:
+                    cls.append(None)                 # 两侧都无主：野地之间不该有国界
+                elif nL == nR:
                     cls.append("in")                 # 同国：地块线
                 else:
-                    cls.append("nat")                # 异国，或一侧是无主野地：国界
+                    cls.append("nat")                # 异国，或"有主 ↔ 无主野地"：国界
             i = 0
             while i < n:
                 if cls[i] is None:

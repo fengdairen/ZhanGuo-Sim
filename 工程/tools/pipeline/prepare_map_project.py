@@ -16,8 +16,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-GAME = ROOT / "src/ZhanGuo.Game"
-MAP = ROOT / "src/ZhanGuo.Map"
+GAME = ROOT / "工程" / "src/ZhanGuo.Game"
+MAP = ROOT / "工程" / "src/ZhanGuo.Map"
 
 SHARED = [
     "assets/fonts/NotoSerifSC-VF.ttf",
@@ -29,7 +29,7 @@ SHARED = [
 def main() -> int:
     MAP.mkdir(parents=True, exist_ok=True)
     subprocess.run(
-        [sys.executable, str(ROOT / "tools/pipeline/sync_game_data.py"), "--dest", str(MAP / "data")],
+        [sys.executable, str(ROOT / "工程" / "tools/pipeline/sync_game_data.py"), "--dest", str(MAP / "data")],
         check=True,
     )
 
@@ -60,7 +60,7 @@ def main() -> int:
     # 绢纹贴图（烘焙产物，不进仓库）
     silk = MAP / "assets/map/silk_512.png"
     if not silk.exists():
-        subprocess.run([sys.executable, str(ROOT / "tools/pipeline/bake_silk_texture.py")], check=False)
+        subprocess.run([sys.executable, str(ROOT / "工程" / "tools/pipeline/bake_silk_texture.py")], check=False)
 
     # 烘焙产物必须已存在，否则运行期会在 MapData.Load 里报缺文件
     need = ["parcel_id_8192.png.bin", "parcel_dist_8192.png.bin", "parcel_owners.csv", "nations.txt",

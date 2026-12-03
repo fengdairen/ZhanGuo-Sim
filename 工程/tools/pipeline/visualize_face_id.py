@@ -22,7 +22,7 @@ import numpy as np
 from PIL import Image
 
 REPO = Path(__file__).resolve().parents[3]
-DEFAULT_SRC = REPO / "src/ZhanGuo.Game/assets/map/face_id_4096.png.bin"
+DEFAULT_SRC = REPO / "工程" / "src/ZhanGuo.Game/assets/map/face_id_4096.png.bin"
 DEFAULT_OUT = REPO / "dist/map-review"
 
 GOLDEN = 0.6180339887498949

@@ -34,7 +34,7 @@ from PIL import Image, ImageDraw
 
 REPO = Path(__file__).resolve().parents[3]
 DATA = REPO / "data/map"
-ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
+ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 
 RIVER_BASE = 1
 LAKE_BASE = 183

@@ -26,7 +26,7 @@ from PIL import Image, ImageDraw
 
 REPO = Path(__file__).resolve().parents[3]
 DATA = REPO / "data/map"
-ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
+ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 OUT_JSON = DATA / "water" / "river_paths.json"
 OUT_TXT = REPO / "dist/map-parcels/river_paths_report.txt"
 OUT_PNG = REPO / "dist/map-parcels/river_paths_diag.png"

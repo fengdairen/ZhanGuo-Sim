@@ -35,9 +35,9 @@ from PIL import Image, ImageDraw, ImageFont
 
 REPO = Path(__file__).resolve().parents[3]
 BORDERS = REPO / "data/map/borders.json"
-OUT_ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
+OUT_ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 OUT_VISUAL = REPO / "dist/map-parcels"
-FONT = REPO / "src/ZhanGuo.Game/assets/fonts/NotoSerifSC-VF.ttf"
+FONT = REPO / "工程" / "src/ZhanGuo.Game/assets/fonts/NotoSerifSC-VF.ttf"
 
 GOLDEN = 0.6180339887498949
 PAPER = (243, 232, 207)   # #f3e8cf，与旧舆图纸色一致

@@ -310,9 +310,14 @@ async function boot(){
     fetch('/api/parcel/raw',{cache:'no-store'}),
     fetch('/api/parcel/meta',{cache:'no-store'})
   ]);
+  if(!raw.ok) throw new Error('地块图读取失败 HTTP '+raw.status);
   W=+raw.headers.get('X-W'); H=+raw.headers.get('X-H');
+  if(!W||!H) throw new Error('服务没有返回 X-W/X-H');
   const buf=await raw.arrayBuffer();
+  if(buf.byteLength !== W*H*2) throw new Error(`地块图大小不对：${buf.byteLength} 字节，应为 ${W*H*2}`);
   ids=new Uint16Array(buf);
+  let n=0; for(let i=0;i<ids.length;i+=97) if(ids[i]) n++;
+  console.log(`parcel map ${W}x${H} · ${(n/ (ids.length/97) *100).toFixed(0)}% 有主`);
   const meta=await mre.json();
   for(const p of (meta.parcels||[])) names.set(p.id, (p.name||'') + (p.kind?(' · '+p.kind):''));
   // 恢复上次没存成功的
@@ -327,7 +332,13 @@ async function boot(){
   buildLUT(); resize(); fitAll();
   toast(`已载入 ${W}×${H} · ${names.size} 个地块`);
 }
-boot().catch(e=>toast('载入失败：'+e.message));
+boot().catch(e=>{
+  toast('载入失败：'+e.message);
+  ctx.fillStyle='#3a2b1c'; ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.fillStyle='#f3e8cf'; ctx.font='16px "Microsoft YaHei UI",sans-serif';
+  ctx.fillText('载入失败：'+e.message, 30, 80);
+  ctx.fillText('点右上角「刷新」重试；还不行就看服务日志。', 30, 110);
+});
 </script>
 </body>
 </html>

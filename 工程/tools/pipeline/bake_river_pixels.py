@@ -31,7 +31,7 @@ from PIL import Image
 
 REPO = Path(__file__).resolve().parents[3]
 DATA = REPO / "data/map"
-ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
+ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 
 W = 8192
 RIVER_MAX = 182

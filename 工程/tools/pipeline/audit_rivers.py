@@ -30,7 +30,7 @@ from PIL import Image
 
 REPO = Path(__file__).resolve().parents[3]
 DATA = REPO / "data/map"
-ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
+ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 OUT_TXT = REPO / "dist/map-parcels/river_audit.txt"
 OUT_JSON = DATA / "water" / "river_audit.json"
 

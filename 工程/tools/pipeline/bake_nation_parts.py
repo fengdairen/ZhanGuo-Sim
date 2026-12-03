@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
+ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 RINGS = ASSETS / "parcel_rings.json"
 OWNERS = ASSETS / "parcel_owners.csv"
 NATIONS = ASSETS / "nations.txt"

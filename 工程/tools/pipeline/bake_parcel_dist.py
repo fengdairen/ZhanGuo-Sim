@@ -33,7 +33,7 @@ import numpy as np
 from PIL import Image
 
 REPO = Path(__file__).resolve().parents[3]
-ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
+ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 OUT_VISUAL = REPO / "dist/map-parcels"
 GATE_DIR = REPO / "v1122/03-门禁/reports"
 

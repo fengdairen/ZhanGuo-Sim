@@ -30,9 +30,9 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 REPO = Path(__file__).resolve().parents[3]
-ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
+ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 BORDERS = REPO / "data/map/borders.json"
-OWNERS = REPO / "src/ZhanGuo.Map/assets/map/parcel_owners.csv"  # 含 nation_index
+OWNERS = REPO / "工程" / "src/ZhanGuo.Map/assets/map/parcel_owners.csv"  # 含 nation_index
 NATIONS = REPO / "data/map/nations.json"
 LAKES = REPO / "data/map/vector/lakes_drawn.json"
 SEA = REPO / "data/map/vector/sea_from_coast.json"

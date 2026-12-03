@@ -31,10 +31,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from palette import faction_color  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
-ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
+ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 BORDERS = REPO / "data/map/borders.json"
-LEGACY_ID = REPO / "src/ZhanGuo.Game/assets/map/nation_id_4096.png.bin"
-LEGACY_META = REPO / "src/ZhanGuo.Game/assets/map/map_meta.txt"
+LEGACY_ID = REPO / "工程" / "src/ZhanGuo.Game/assets/map/nation_id_4096.png.bin"
+LEGACY_META = REPO / "工程" / "src/ZhanGuo.Game/assets/map/map_meta.txt"
 NATIONS = REPO / "data/map/nations.json"
 OUT_REPORT = REPO / "dist/map-parcels/parcel_owners_report.txt"
 

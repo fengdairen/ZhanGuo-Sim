@@ -20,7 +20,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 REPO = Path(__file__).resolve().parents[3]
-ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
+ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 BORDERS = REPO / "data/map/borders.json"
 LAKES = REPO / "data/map/vector/lakes_drawn.json"
 

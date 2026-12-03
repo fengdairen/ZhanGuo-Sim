@@ -28,7 +28,7 @@ from PIL import Image
 
 REPO = Path(__file__).resolve().parents[3]
 DATA = REPO / "data/map"
-ASSETS = REPO / "src/ZhanGuo.Map/assets/map"
+ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 OUT_VISUAL = REPO / "dist/map-parcels"
 BORDERS = DATA / "borders.json"
 SEGMENTS = DATA / "rivers/river_segments.json"

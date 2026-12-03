@@ -236,10 +236,12 @@ function renderQuick(){
 function syncPanel(){
   document.getElementById('nameInput').value=names.get(curId)||'';
   document.getElementById('kindSel').value=kinds.get(curId)||'';
-  const tr=terrains.get(curId)||'settlement';
+  const isLake = curId>=1500;
+  const tr=isLake?'lake':(terrains.get(curId)||'settlement');
   document.getElementById('terrainSel').value=tr;
   document.getElementById('settleSel').value=settlements.get(curId)||'yicheng';
-  const isSettle=(tr==='settlement');
+  const isSettle=(tr==='settlement'&&!isLake);
+  document.getElementById('terrainSel').disabled=isLake;
   document.getElementById('settleSel').style.display=isSettle?'':'none';
   document.getElementById('settleLabel').style.display=isSettle?'':'none';
   document.getElementById('selInfo').textContent = selected!==null

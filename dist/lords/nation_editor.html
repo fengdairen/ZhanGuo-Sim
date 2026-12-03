@@ -160,8 +160,9 @@ function renderFactions(){
       <td><span class="sw" style="display:inline-block;background:${mixHex(base,f.lcolor||f.color||'#cccccc')}"></span></td>
       <td><input value="${f.tribute??0.3}" style="width:60px"></td>
       <td><button title="删除">✕</button></td>`;
-    const [tagI,subI,colI,,tri]=tr.querySelectorAll('input');
+    const [tagI,subI,colI,tri]=tr.querySelectorAll('input');
     const del=tr.querySelector('button');
+    if(!tagI||!subI||!colI||!tri||!del) return;
     tagI.oninput=()=>{f.ltag=tagI.value; dirty=true;};
     subI.oninput=()=>{f.subltag=subI.value; dirty=true;};
     colI.oninput=()=>{f.lcolor=colI.value.trim(); tr.querySelectorAll('.sw')[0].style.background=mixHex(base,f.lcolor); dirty=true;};

@@ -363,6 +363,22 @@ class Handler(SimpleHTTPRequestHandler):
                                                    "settlement": c.get("settlement") or ""})
                         except ValueError:
                             continue
+                # 湖泊：地块号 1500+i ↔ water_meta 的 183+i
+                wm = ROOT / "data/map/water/water_meta.csv"
+                if wm.exists():
+                    import csv as _csv
+                    with wm.open(encoding="utf-8") as fh:
+                        for r in _csv.DictReader(fh):
+                            if r.get("kind") != "lake":
+                                continue
+                            try:
+                                wid = int(r["id"])
+                            except ValueError:
+                                continue
+                            out["parcels"].append({"id": 1500 + (wid - 183), "key": r.get("key", ""),
+                                                   "name": r.get("name") or "", "kind": "",
+                                                   "terrain": "lake", "settlement": "",
+                                                   "lake_water_id": wid})
                 return self._json(out)
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
@@ -651,6 +667,33 @@ class Handler(SimpleHTTPRequestHandler):
                 settlement = (data.get("settlement") or "").strip()[:16]
                 if vid <= 0:
                     return self._json({"error": "id 必须 > 0"}, 400)
+                # 湖泊地块（1500–1530）名字存在 water_meta.csv 里
+                if vid >= 1500:
+                    import csv as _csv
+                    wm = ROOT / "data/map/water/water_meta.csv"
+                    if not wm.exists():
+                        return self._json({"error": "water_meta.csv 不存在"}, 404)
+                    wid = 183 + (vid - 1500)
+                    with wm.open(encoding="utf-8", newline="") as fh:
+                        rows = list(_csv.DictReader(fh))
+                        fields = list(rows[0].keys()) if rows else []
+                    hit = None
+                    for r in rows:
+                        if r.get("id") == str(wid):
+                            r["name"] = name
+                            hit = r
+                            break
+                    if hit is None:
+                        return self._json({"error": f"没有湖 {wid}"}, 404)
+                    PARCEL_BAK.mkdir(parents=True, exist_ok=True)
+                    stamp = time.strftime("%Y%m%d-%H%M%S")
+                    (PARCEL_BAK / f"water_meta-{stamp}.csv").write_bytes(wm.read_bytes())
+                    with wm.open("w", encoding="utf-8", newline="") as fh:
+                        wr = _csv.DictWriter(fh, fieldnames=fields)
+                        wr.writeheader()
+                        wr.writerows(rows)
+                    return self._json({"ok": True, "id": vid, "name": name, "terrain": "lake",
+                                       "settlement": "", "display": name})
                 doc = json.loads(BORDERS.read_text(encoding="utf-8"))
                 claims = doc.get("claims") or []
                 key = f"p{vid:04d}"

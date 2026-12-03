@@ -10,7 +10,7 @@
   GET  /api/load   读 data/map/rivers/river_segments.json
   POST /api/save   原子写入（写前留一份时间戳备份，保留最近 30 份）
   GET  /api/ping   探活
-  其余路径         按 dist/river-editor/ 提供静态文件
+  其余路径         按 dist/ 提供静态文件
 
 用法：
   python tools/serve_river_editor.py            # 起服务并打印地址
@@ -31,7 +31,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 WEB = ROOT / "dist"            # 服务整个 dist/，页面才能相对取到 ../map-review/ditu.png
-EDITOR = ROOT / "dist" / "river-editor"
 DATA = ROOT / "data" / "map" / "rivers" / "river_segments.json"
 ACCESS = ROOT / ".cache" / "data_server_access.log"
 PARCEL_OWNERS = ROOT / "data" / "map" / "parcel_owners.csv"
@@ -158,7 +157,6 @@ def atomic_write(path: Path, text: str):
 
 
 PIPE = ROOT / "tools" / "pipeline"
-MAP_HTML = ROOT / "dist" / "map-vector" / "map.html"
 SOURCES = [ROOT / "data" / "map" / "rivers" / "river_segments.json",
            ROOT / "data" / "map" / "borders.json",
            ROOT / "data" / "map" / "nodes.csv",
@@ -181,39 +179,8 @@ def sources_stamp():
 
 
 def ensure_fresh():
-    """源文件比 map.html 新 → 就地重跑管线，舆图永远是最新的。"""
-    if not MAP_HTML.exists():
-        stale = True
-    else:
-        stale = sources_stamp() > MAP_HTML.stat().st_mtime + 0.001
-    if not stale:
-        return False
-    with _rebuild_lock:
-        # 拿到锁后再确认一次，避免并发重复构建
-        if MAP_HTML.exists() and sources_stamp() <= MAP_HTML.stat().st_mtime + 0.001:
-            return False
-        # 先跑 faces.js（node）：把"面 + 认领"算成 data/map/faces.json，
-        # 否则舆图读到的还是上一次的（甚至空的）归属
-        node = shutil.which("node")
-        if node:
-            r = subprocess.run([node, str(PIPE / "faces.js")], cwd=str(ROOT),
-                               capture_output=True, text=True, encoding="utf-8", errors="replace")
-            if r.returncode == 0:
-                print("faces.js:", (r.stdout or "").strip()[:200])
-            else:
-                print("faces.js 失败:", (r.stderr or "")[-300:])
-        else:
-            print("faces.js 跳过：没找到 node")
-        for script in ("sync_river_editor.py", "rivers_from_editor.py",
-                       "build_sea_from_coast.py", "make_vector_map.py"):
-            r = subprocess.run([sys.executable, str(PIPE / script)],
-                               cwd=str(ROOT), capture_output=True, text=True,
-                               encoding="utf-8", errors="replace")
-            if r.returncode != 0:
-                print("重建失败 %s: %s" % (script, (r.stderr or "")[-400:]))
-                return False
-        _last_build[0] = time.time()
-        return True
+    """矢量舆图链路已归档（dist/map-vector 移入 archive/），不再按需重建。"""
+    return False
 
 
 def backup_once_per_minute():
@@ -275,8 +242,6 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": True, "data": str(DATA)})
         if self.path.startswith("/api/version"):
             return self._json({"stamp": sources_stamp()})
-        if self.path.startswith("/map-vector/"):
-            ensure_fresh()
         if self.path.startswith("/api/vector"):
             try:
                 def load(name, default):
@@ -476,8 +441,6 @@ class Handler(SimpleHTTPRequestHandler):
             cand = WEB / self.path.lstrip("/") / "index.html"
             if cand.exists():
                 self.path = self.path + "index.html"
-        if self.path.endswith("/river-editor/"):
-            self.path = "/river-editor/river_editor.html"
         return super().do_GET()
 
     def _raw(self, body: bytes, ctype: str = "application/octet-stream", extra: dict | None = None):

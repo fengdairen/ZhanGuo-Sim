@@ -23,7 +23,10 @@
 - `src/ZhanGuo.Game`（旧）：折线国界方案，产物已被 `docs/3-工程/41` 判死，**冻结作同机 A/B 对照**，不要再往里加功能；
 - `src/ZhanGuo.Map`（新，P 社方案）：地块号 RG8 位图 + `parcel_owners.csv` 归属表 + 距离场国界 shader。已用 **107 块**跑通烘焙→渲染：G1' IoU 1.0000、G2' 国界不落水 0.0000、G5 绝对值未达但 4/6 场景不劣于旧渲染器。见 `docs/3-工程/42-地块ID图与P社渲染器.md`。
 
-**当前优先级是画地块（P0，约 2000 块）**；每次画完重跑 `tools/pipeline/bake_parcel_id.py` + `bake_parcel_dist.py`。数据层国策/数值界面暂缓，M1（回合推进 + 事件日志 + 回放）顺延。
+**当前优先级是画地块（P0，约 2000 块）**；入口是 **诸侯编辑器 → 地块编辑器**（`dist/lords/parcel_editor.html`），
+画完点「重烘距离场」（`bake_parcel_dist.py`，16.7 s）即可。**像素图是真相**：`parcel_id_8192` 由编辑器写，
+`bake_parcel_id.py` 默认拒绝从 claims 重画（要重烘加 `--redraw`），边界在 shader 里由距离场+归属现算。
+数据层国策/数值界面暂缓，M1（回合推进 + 事件日志 + 回放）顺延。
 
 ## 已知风险（动手前先看）
 
@@ -45,14 +48,15 @@
 ├── assets/                         源图与 PSD（source/ 七张原图、ditu.psd，不进库）
 ├── data/                           state.json + map/（城邑/部族/人口/归属/经济 + rivers/ vector/）
 ├── archive/                        归档：矢量时代的编辑器与生成器（2026-12-03-矢量时代/）
-├── dist/                           产物：index.html、lords/、river-editor/、map-review/、map-vector/
+├── dist/                           产物：index.html、lords/、map-review/、water-editor/
 ├── docs/                           00 入口 + 1-设计 … 6-推演记录（见 docs/README.md）
 ├── materials/                      用户提供的原始材料（推演风格 / 军事设计）
 ├── src/
 │   ├── ZhanGuo.Core/               纯公式（无 UI 依赖）
 │   ├── ZhanGuo.Workbench/          WPF 数据台（编辑期）
 │   ├── ZhanGuo.Verify/             校验器
-│   ├── ZhanGuo.Launcher/           本地工具台（WPF；根目录 启动台.cmd 就是它）
+│   ├── ZhanGuo.Lords/             诸侯编辑器（WPF + WebView2；根目录 诸侯编辑器.cmd）
+│   ├── ZhanGuo.Launcher/           本地工具台（旧入口；烘焙/门禁暂时还在里面）
 │   ├── ZhanGuo.Game/               Godot 舆图·旧（折线国界，冻结对照）
 │   └── ZhanGuo.Map/                Godot 舆图·新（P 社方案：地块号+归属表+距离场）
 └── tools/
@@ -81,8 +85,8 @@ dotnet run  --project src\ZhanGuo.Verify -- <repo>    # 公式校验，exit 0 �
 python tools\pipeline\export_state.py                          # xlsm → JSON
 
 # Godot 舆图·新（4.7.2 mono / .NET 10，P 社方案）
-python tools\pipeline\bake_parcel_id.py        # claims → 地块号 RG8 + 一地一色核对图（8 s）
-python tools\pipeline\bake_parcel_dist.py      # 距离场 + 拾取图 + G1' 门禁（28 s）
+python tools\pipeline\bake_parcel_dist.py      # 距离场 + 拾取图 + G1' 门禁（16.7 s，默认不吃矢量）
+python tools\pipeline\bake_parcel_id.py --redraw  # 只有在"要从矢量重烘 ID 图"时才跑（会覆盖编辑器的像素）
 python tools\pipeline\derive_parcel_owners.py  # 临时归属（旧 289 面回填，P0 完成后废弃）
 dotnet build src\ZhanGuo.Map -c Debug
 .\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe --path src\ZhanGuo.Map

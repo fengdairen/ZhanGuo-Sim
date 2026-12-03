@@ -147,9 +147,7 @@ public static class Actions
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/lords/parcel_editor.html") }),
             new(GroupEditors, "地块归属控制台", "选国家 → 左键单击/滑动分配，右键单击取消，右键/中键拖动平移。",
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/parcel_owners.html") }),
-            new(GroupEditors, "河流描迹器", "river-editor：河网/湖泽/海岸描迹。",
-                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/river-editor/river_editor.html") }),
-            new(GroupEditors, "水文 / 湖泊编辑器", "water-editor。",
+            new(GroupEditors, "水文 / 湖泊编辑器（旧，待并入诸侯编辑器）", "water-editor：调河流水量；矢量时代留下的页面，数据仍生效。",
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/water-editor/index.html") }),
             new(GroupEditors, "停止数据台（8765）", "服务卡住、或它是在旧目录里起的（页面 404）时用。",
                 new[] { new Step(StepMode.StopServer, "8765") }),
@@ -159,8 +157,6 @@ public static class Actions
             // ---------------- 归档（旧工具，不再维护） ----------------
             new(GroupLegacy, "数据台首页（旧）", "dist/index.html：旧入口页，现在只作对照。",
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/") }),
-            new(GroupLegacy, "矢量地图（旧）", "map-vector/map.html（河流/海岸/湖的矢量预览）。",
-                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-vector/map.html") }),
 
             // ---------------- 旧工程 ----------------
             new(GroupLegacy, "启动旧舆图（对照）", "src/ZhanGuo.Game，折线国界版；只用于同机 A/B，别再加功能。",

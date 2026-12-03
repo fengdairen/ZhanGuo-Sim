@@ -351,7 +351,18 @@ def main() -> int:
     ap.add_argument("--no-visual", action="store_true")
     ap.add_argument("--no-canvas-1x", action="store_true",
                     help="不输出 9101×8509 的一地一色图（默认输出，可与画布像素 1:1 叠图核对）")
+    ap.add_argument("--redraw", action="store_true",
+                    help="从 borders.json 的 claims 重画 ID 图。**默认不重画**——"
+                         "地块像素图已是真相（诸侯编辑器在地块编辑器里画），"
+                         "跑这个脚本会把你画的像素覆盖回去。")
     args = ap.parse_args()
+
+    # 像素即真相：ID 图已存在时，默认拒绝从矢量环重画
+    existing = OUT_ASSETS / f"parcel_id_{args.id_width}.png.bin"
+    if existing.exists() and not args.redraw:
+        print("[guard] parcel_id 已存在，按“像素即真相”跳过重画。")
+        print("        确实要从 claims 重烘请加 --redraw（会覆盖编辑器里的像素改动）。")
+        return 0
 
     t0 = time.time()
     claims, canvas = load_claims()

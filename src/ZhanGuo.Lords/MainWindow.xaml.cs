@@ -1,0 +1,97 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+namespace ZhanGuo.Lords;
+
+public partial class MainWindow : Window
+{
+    private readonly string _repo = Repo.Locate();
+    private EditorWindow? _editor;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        RepoPath.Text = _repo;
+        BuildCards();
+        Loaded += async (_, _) =>
+        {
+            ServerState.Text = "数据服务：检查中…";
+            var ok = ServerHost.Ping();
+            if (!ok) ok = await ServerHost.EnsureAsync(SetStatus);
+            ServerState.Text = ok ? "数据服务：已就绪（8765）" : "数据服务：未启动";
+            ServerState.Foreground = ok ? Brushes.LightGreen : Brushes.OrangeRed;
+        };
+    }
+
+    private void SetStatus(string s) => Status.Text = s;
+
+    private void BuildCards()
+    {
+        Cards.Children.Add(Card(
+            "地块编辑器",
+            "像素图：画笔/橡皮/取色、新建与删除地块、撤销、自动存盘。地块几何从今天起以 ID 图为准。",
+            "可用", true,
+            async () =>
+            {
+                var ok = await ServerHost.EnsureAsync(SetStatus);
+                if (!ok) return;
+                OpenEditor("/lords/parcel_editor.html");
+            }));
+
+        Cards.Children.Add(Card("水体编辑器", "河/湖/海岸的像素画布（把现在的临时页面搬进来）。", "待建", false, null));
+        Cards.Children.Add(Card("地块归属", "按地块刷国家与势力（现为独立网页）。", "待建", false, null));
+        Cards.Children.Add(Card("烘焙与门禁", "ID → 距离场 → 边界 → 归属，一条链跑完。", "待建", false, null));
+        Cards.Children.Add(Card("舆图", "启动 Godot 阅览器并跳到指定地块。", "待建", false, null));
+    }
+
+    private Border Card(string title, string desc, string badge, bool enabled, Func<Task>? onClick)
+    {
+        var panel = new StackPanel();
+        var head = new DockPanel();
+        var t = new TextBlock { Text = title };
+        t.SetResourceReference(StyleProperty, "CardTitle");
+        var b = new Border { Background = (Brush)new BrushConverter().ConvertFrom("#EADDC0")!, CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 0, 6, 0), VerticalAlignment = VerticalAlignment.Top };
+        b.Child = new TextBlock { Text = badge, FontSize = 11, Foreground = (Brush)new BrushConverter().ConvertFrom("#8A7350")! };
+        DockPanel.SetDock(b, Dock.Right);
+        head.Children.Add(b);
+        head.Children.Add(t);
+        panel.Children.Add(head);
+        var d = new TextBlock { Text = desc };
+        d.SetResourceReference(StyleProperty, "CardDesc");
+        panel.Children.Add(d);
+
+        var btn = new Button { Content = panel, IsEnabled = enabled, Margin = new Thickness(0, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Stretch };
+        btn.SetResourceReference(StyleProperty, "Card");
+        if (onClick != null)
+            btn.Click += async (_, _) =>
+            {
+                try { await onClick(); }
+                catch (Exception ex) { SetStatus("出错：" + ex.Message); }
+            };
+        // 卡片放在一个圆角容器里，交给 WrapPanel 排版
+        return new Border { Child = btn, Margin = new Thickness(0, 0, 12, 12) };
+    }
+
+    private void OpenEditor(string path)
+    {
+        var url = ServerHost.Url(path);
+        if (_editor is { IsVisible: true })
+        {
+            _editor.Navigate(url);
+            _editor.Activate();
+            return;
+        }
+        _editor = new EditorWindow(url, _repo) { Owner = this };
+        _editor.Closed += (_, _) => _editor = null;
+        _editor.Show();
+        SetStatus("已打开 " + url);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _editor?.Close();
+        base.OnClosed(e);
+    }
+}

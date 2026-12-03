@@ -134,6 +134,8 @@ CITY_STATE = ROOT / "data" / "map" / "_editor" / "city_state.json"
 CITY_BACKUP = ROOT / "data" / "map" / "_editor" / "_backup"
 BORDERS = ROOT / "data" / "map" / "borders.json"
 WATER_ID = ROOT / "src/ZhanGuo.Map/assets/map/water_id_8192.png.bin"
+PARCEL_ID = ROOT / "src/ZhanGuo.Map/assets/map/parcel_id_8192.png.bin"
+PARCEL_BAK = ROOT / "data" / "map" / "_editor" / "_backup"
 WATER_BAK = ROOT / "data" / "map" / "water" / "_backup"
 WATER_BREAKS = ROOT / "data" / "map" / "water" / "water_breaks.json"
 WATER_LOG = ROOT / "data" / "map" / "water" / "water_edits.jsonl"
@@ -352,6 +354,37 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(json.loads(BORDERS.read_text(encoding="utf-8-sig")))
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/parcel/raw"):
+            try:
+                import numpy as np
+                from PIL import Image
+                if not PARCEL_ID.exists():
+                    return self._json({"error": "parcel_id 不存在"}, 404)
+                with Image.open(PARCEL_ID) as src:
+                    arr = np.array(src)                       # (H, W, 2): L=低字节 A=高字节
+                ids = arr[:, :, 0].astype(np.uint16) | (arr[:, :, 1].astype(np.uint16) << 8)
+                return self._raw(ids.astype("<u2").tobytes(), "application/octet-stream",
+                                 {"X-W": ids.shape[1], "X-H": ids.shape[0], "X-DTYPE": "u16le"})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/parcel/meta"):
+            try:
+                out = {"canvas": [9101, 8509], "lakes": [1500, 1530], "parcels": []}
+                if BORDERS.exists():
+                    d = json.loads(BORDERS.read_text(encoding="utf-8"))
+                    out["canvas"] = d.get("canvas") or out["canvas"]
+                    for c in d.get("claims") or []:
+                        pid = (c.get("id") or "").lstrip("pP")
+                        try:
+                            out["parcels"].append({"id": int(pid), "key": c.get("id"),
+                                                   "name": c.get("name") or "",
+                                                   "kind": c.get("kind") or "",
+                                                   "terrain": c.get("terrain") or "plain"})
+                        except ValueError:
+                            continue
+                return self._json(out)
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/water/raw"):
             try:
                 from PIL import Image
@@ -471,6 +504,101 @@ class Handler(SimpleHTTPRequestHandler):
                     {"done": data.get("done") or [], "last": int(data.get("last") or 0),
                      "at": time.strftime("%Y-%m-%dT%H:%M:%S")}, ensure_ascii=False))
                 return self._json({"ok": True, "done": len(data.get("done") or [])})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/parcel/save"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                edits = data.get("edits") or []
+                if not isinstance(edits, list):
+                    return self._json({"error": "edits 必须是数组"}, 400)
+                import io
+                import numpy as np
+                from PIL import Image
+                with Image.open(PARCEL_ID) as img:
+                    arr = np.array(img)                       # (H, W, 2)
+                ids = arr[:, :, 0].astype(np.uint16) | (arr[:, :, 1].astype(np.uint16) << 8)
+                h, w = ids.shape
+                applied, checked = 0, []
+                for e in edits:
+                    try:
+                        x, y, vid = int(e[0]), int(e[1]), int(e[2])
+                    except Exception:
+                        continue
+                    if 0 <= x < w and 0 <= y < h and 0 <= vid < 4096:
+                        ids[y, x] = vid
+                        applied += 1
+                        checked.append((x, y, vid))
+                if not applied:
+                    return self._json({"ok": True, "applied": 0})
+                PARCEL_BAK.mkdir(parents=True, exist_ok=True)
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                (PARCEL_BAK / f"parcel_id-{stamp}.png.bin").write_bytes(PARCEL_ID.read_bytes())
+                for p in sorted(PARCEL_BAK.glob("parcel_id-*.png.bin"))[:-30]:
+                    p.unlink(missing_ok=True)
+
+                out = np.zeros((h, w, 2), dtype=np.uint8)
+                out[:, :, 0] = (ids & 0xFF).astype(np.uint8)
+                out[:, :, 1] = (ids >> 8).astype(np.uint8)
+                buf = io.BytesIO()
+                Image.fromarray(out, "LA").save(buf, format="PNG", optimize=True)
+                raw = buf.getvalue()
+
+                mode = None
+                try:
+                    with open(PARCEL_ID, "r+b") as fh:
+                        fh.seek(0); fh.write(raw); fh.truncate(); fh.flush(); os.fsync(fh.fileno())
+                    mode = "inplace"
+                except OSError:
+                    tmp = PARCEL_ID.with_suffix(PARCEL_ID.suffix + ".tmp")
+                    tmp.write_bytes(raw)
+                    for _ in range(60):
+                        try:
+                            os.replace(tmp, PARCEL_ID); mode = "replace"; break
+                        except OSError:
+                            time.sleep(0.25)
+                    if mode is None:
+                        return self._json({"error": "文件被占用", "retry": True}, 409)
+
+                with Image.open(PARCEL_ID) as img:
+                    back = np.array(img)
+                bids = back[:, :, 0].astype(np.uint16) | (back[:, :, 1].astype(np.uint16) << 8)
+                bad = [c for c in checked if int(bids[c[1], c[0]]) != c[2]]
+                if bad:
+                    return self._json({"error": f"落盘校验失败：{len(bad)} 像素不对", "retry": True}, 500)
+                return self._json({"ok": True, "applied": applied, "mode": mode, "verified": True})
+            except Exception as e:
+                return self._json({"error": str(e), "retry": True}, 500)
+        if self.path.startswith("/api/parcel/clear_id"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                vid = int(data.get("id") or 0)
+                if vid <= 0:
+                    return self._json({"error": "id 必须 > 0"}, 400)
+                import io
+                import numpy as np
+                from PIL import Image
+                with Image.open(PARCEL_ID) as img:
+                    arr = np.array(img)
+                ids = arr[:, :, 0].astype(np.uint16) | (arr[:, :, 1].astype(np.uint16) << 8)
+                hit = ids == vid
+                count = int(hit.sum())
+                if count:
+                    ids[hit] = 0
+                    PARCEL_BAK.mkdir(parents=True, exist_ok=True)
+                    stamp = time.strftime("%Y%m%d-%H%M%S")
+                    (PARCEL_BAK / f"parcel_id-{stamp}.png.bin").write_bytes(PARCEL_ID.read_bytes())
+                    out = np.zeros(ids.shape + (2,), dtype=np.uint8)
+                    out[:, :, 0] = (ids & 0xFF).astype(np.uint8)
+                    out[:, :, 1] = (ids >> 8).astype(np.uint8)
+                    buf = io.BytesIO()
+                    Image.fromarray(out, "LA").save(buf, format="PNG", optimize=True)
+                    with open(PARCEL_ID, "r+b") as fh:
+                        fh.seek(0); fh.write(buf.getvalue()); fh.truncate()
+                        fh.flush(); os.fsync(fh.fileno())
+                return self._json({"ok": True, "cleared": count})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/water/save"):

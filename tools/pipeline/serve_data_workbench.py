@@ -136,6 +136,7 @@ BORDERS = ROOT / "data" / "map" / "borders.json"
 WATER_ID = ROOT / "src/ZhanGuo.Map/assets/map/water_id_8192.png.bin"
 PARCEL_ID = ROOT / "src/ZhanGuo.Map/assets/map/parcel_id_8192.png.bin"
 PARCEL_BAK = ROOT / "data" / "map" / "_editor" / "_backup"
+PARCEL_REBAKE = {"running": False, "started": 0.0, "rc": None, "log": ""}
 WATER_BAK = ROOT / "data" / "map" / "water" / "_backup"
 WATER_BREAKS = ROOT / "data" / "map" / "water" / "water_breaks.json"
 WATER_LOG = ROOT / "data" / "map" / "water" / "water_edits.jsonl"
@@ -367,6 +368,14 @@ class Handler(SimpleHTTPRequestHandler):
                                  {"X-W": ids.shape[1], "X-H": ids.shape[0], "X-DTYPE": "u16le"})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/parcel/rebake"):
+            try:
+                import time as _t
+                d = dict(PARCEL_REBAKE)
+                d["elapsed"] = round(_t.time() - d["started"], 1) if d["started"] else 0
+                return self._json(d)
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/parcel/meta"):
             try:
                 out = {"canvas": [9101, 8509], "lakes": [1500, 1530], "parcels": []}
@@ -570,6 +579,30 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": True, "applied": applied, "mode": mode, "verified": True})
             except Exception as e:
                 return self._json({"error": str(e), "retry": True}, 500)
+        if self.path.startswith("/api/parcel/rebake"):
+            try:
+                if PARCEL_REBAKE["running"]:
+                    return self._json({"ok": True, "running": True, "note": "已在跑"}, 202)
+                import subprocess, sys, threading
+                PARCEL_REBAKE.update(running=True, started=time.time(), rc=None, log="")
+
+                def _work():
+                    script = ROOT / "tools" / "pipeline" / "bake_parcel_dist.py"
+                    try:
+                        r = subprocess.run([sys.executable, str(script)], cwd=str(ROOT),
+                                           capture_output=True, text=True, timeout=600)
+                        PARCEL_REBAKE["rc"] = r.returncode
+                        PARCEL_REBAKE["log"] = (r.stdout or "")[-4000:] + (r.stderr or "")[-1000:]
+                    except Exception as e:
+                        PARCEL_REBAKE["rc"] = -1
+                        PARCEL_REBAKE["log"] = str(e)
+                    finally:
+                        PARCEL_REBAKE["running"] = False
+
+                threading.Thread(target=_work, daemon=True).start()
+                return self._json({"ok": True, "running": True})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/parcel/clear_id"):
             try:
                 n = int(self.headers.get("Content-Length") or 0)

@@ -58,6 +58,9 @@ def main() -> int:
     ap.add_argument("--max-d", type=float, default=MAX_D_DEFAULT)
     ap.add_argument("--dy", type=int, default=32)
     ap.add_argument("--no-preview", action="store_true")
+    ap.add_argument("--vector-refine", action="store_true",
+                    help="用 borders.json 的多边形细化 3 texel 内的距离（旧的抗阶梯补丁）。"
+                         "默认关：地块几何已以 parcel_id_8192 为准，读矢量只会在编辑后给旧边界'描边'。")
     ap.add_argument("--river-band", action="store_true",
                     help="把河道带的距离场饱和（河附近不画地块阴影）。默认关，观感与原实现一致。")
     args = ap.parse_args()
@@ -108,40 +111,44 @@ def main() -> int:
     print(f"vertical pass {time.time()-t2:.1f}s  (dy=±{args.dy})")
     del g
 
-    # ---- 2.5) 矢量细化：d<3 texel 的薄带改成"到真实多边形的距离" ----
-    # 光栅 EDT 得到的是到像元阶梯边的距离，放大后等值线沿阶梯走（用户实测 2x 有像素感）。
+    # ---- 2.5) 矢量细化（可选）：d<3 texel 的薄带改成"到真实多边形的距离" ----
+    # 光栅 EDT 得到的是到像元阶梯边的距离，放大后等值线沿阶梯走。
+    # 现在地块以像素为真相，默认不做这步——它会把旧 claims 的边描进来。
     t25 = time.time()
-    meta = json.loads((ASSETS / "parcel_meta.txt").read_text(encoding="utf-8"))
-    cw = float(meta.get("canvas", [9101, 8509])[0])
-    scale = W / cw
-    claims = json.loads((REPO / "data/map/borders.json").read_text(encoding="utf-8"))["claims"]
-    segs = []
-    for c in claims:
-        for ring in [c.get("ring")] + (c.get("holes") or []):
-            if not ring or len(ring) < 3:
+    if not args.vector_refine:
+        print("vector refine: 跳过（像素即真相；需要旧行为加 --vector-refine）")
+    else:
+        meta = json.loads((ASSETS / "parcel_meta.txt").read_text(encoding="utf-8"))
+        cw = float(meta.get("canvas", [9101, 8509])[0])
+        scale = W / cw
+        claims = json.loads((REPO / "data/map/borders.json").read_text(encoding="utf-8"))["claims"]
+        segs = []
+        for c in claims:
+            for ring in [c.get("ring")] + (c.get("holes") or []):
+                if not ring or len(ring) < 3:
+                    continue
+                n = len(ring)
+                for i in range(n):
+                    x0, y0 = ring[i]
+                    x1, y1 = ring[(i + 1) % n]
+                    segs.append((x0 * scale, y0 * scale, x1 * scale, y1 * scale))
+        R = 3
+        for (x0, y0, x1, y1) in segs:
+            xs0 = max(0, int(np.floor(min(x0, x1))) - R)
+            xs1 = min(W, int(np.ceil(max(x0, x1))) + R + 1)
+            ys0 = max(0, int(np.floor(min(y0, y1))) - R)
+            ys1 = min(H, int(np.ceil(max(y0, y1))) + R + 1)
+            if xs0 >= xs1 or ys0 >= ys1:
                 continue
-            n = len(ring)
-            for i in range(n):
-                x0, y0 = ring[i]
-                x1, y1 = ring[(i + 1) % n]
-                segs.append((x0 * scale, y0 * scale, x1 * scale, y1 * scale))
-    R = 3
-    for (x0, y0, x1, y1) in segs:
-        xs0 = max(0, int(np.floor(min(x0, x1))) - R)
-        xs1 = min(W, int(np.ceil(max(x0, x1))) + R + 1)
-        ys0 = max(0, int(np.floor(min(y0, y1))) - R)
-        ys1 = min(H, int(np.ceil(max(y0, y1))) + R + 1)
-        if xs0 >= xs1 or ys0 >= ys1:
-            continue
-        xs = np.arange(xs0, xs1, dtype=np.float32) + 0.5
-        ys = np.arange(ys0, ys1, dtype=np.float32) + 0.5
-        gx, gy = np.meshgrid(xs, ys)
-        vx, vy = x1 - x0, y1 - y0
-        l2 = max(vx * vx + vy * vy, 1e-9)
-        u = np.clip(((gx - x0) * vx + (gy - y0) * vy) / l2, 0.0, 1.0)
-        dd = np.hypot(gx - (x0 + u * vx), gy - (y0 + u * vy))
-        np.minimum(h[ys0:ys1, xs0:xs1], dd * dd, out=h[ys0:ys1, xs0:xs1])
-    print(f"vector refine {len(segs)} segs  {time.time()-t25:.1f}s")
+            xs = np.arange(xs0, xs1, dtype=np.float32) + 0.5
+            ys = np.arange(ys0, ys1, dtype=np.float32) + 0.5
+            gx, gy = np.meshgrid(xs, ys)
+            vx, vy = x1 - x0, y1 - y0
+            l2 = max(vx * vx + vy * vy, 1e-9)
+            u = np.clip(((gx - x0) * vx + (gy - y0) * vy) / l2, 0.0, 1.0)
+            dd = np.hypot(gx - (x0 + u * vx), gy - (y0 + u * vy))
+            np.minimum(h[ys0:ys1, xs0:xs1], dd * dd, out=h[ys0:ys1, xs0:xs1])
+        print(f"vector refine {len(segs)} segs  {time.time()-t25:.1f}s")
 
     # ---- 3) sqrt 编码 / 解码一致性 ----
     t3 = time.time()

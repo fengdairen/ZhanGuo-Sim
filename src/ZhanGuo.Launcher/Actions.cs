@@ -99,7 +99,6 @@ public static class Actions
                 {
                     new(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_parcel_id.py") }),
                     new(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_parcel_dist.py") }),
-                    new(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_river_id.py") }),
                     new(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_river_graph.py") }),
                     new(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/derive_parcel_owners.py") }),
                 }),
@@ -119,7 +118,7 @@ public static class Actions
                 new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_nation_parts.py") }) }),
             new(GroupBake, "重建山地斜线", "只对 terrain=mountain 的地块烘 45° 粗斜线（EU4 风格），3 s。",
                 new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_terrain_hatch.py") }) }),
-            new(GroupBake, "重建边界掩码", "由 borders.json + 归属画抗锯齿边界（湖内剪断、沿河不画线、国界改画河岸）。改几何或归属后都要跑。",
+            new(GroupBake, "重建边界掩码（仅 A/B / 导出）", "渲染已改为运行时由距离场+归属算边界，这个掩码只给 --mask-borders 对照和外部导出用；平时不用跑。",
                 new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_parcel_border.py") }) }),
             new(GroupBake, "水体像素化（矢量 → 像素，一次性）", "60 s：河/湖/海岸 → water_id_8192（权威）+ water_meta.csv。含 1px 细化与正交补桥。只在导入旧矢量时跑。",
                 new[] { new Step(StepMode.Capture, py, new[] { Path.Combine(repo, "tools/pipeline/bake_water_id.py") }) }),

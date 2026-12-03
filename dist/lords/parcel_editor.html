@@ -36,6 +36,7 @@
   <button id="bNew">新建地块</button>
   <button id="bClear">清空这块</button>
   <button id="bUndo">撤销</button>
+  <button id="bRebake" title="把 parcel_id 重算成距离场（约 17 s）；舆图重开就生效">重烘距离场</button>
   <span style="flex:1"></span>
   <button id="bFit">全图(0)</button>
 </div>
@@ -265,6 +266,33 @@ document.getElementById('bNew').onclick=newParcel;
 document.getElementById('bClear').onclick=clearCurrent;
 document.getElementById('bUndo').onclick=undoLast;
 document.getElementById('bFit').onclick=fitAll;
+document.getElementById('bRebake').onclick=rebake;
+
+let rebakeTimer=null;
+async function rebake(){
+  try{
+    const r=await fetch('/api/parcel/rebake',{method:'POST'});
+    const j=await r.json();
+    if(!r.ok||j.error){toast('启动失败：'+(j.error||r.status));return;}
+    toast('开始重烘距离场（约 17 s）…');
+    pollRebake();
+  }catch(e){toast('启动失败：'+e.message);}
+}
+async function pollRebake(){
+  clearTimeout(rebakeTimer);
+  try{
+    const j=await (await fetch('/api/parcel/rebake',{cache:'no-store'})).json();
+    if(j.running){
+      document.getElementById('sSave').textContent=`重烘距离场… ${j.elapsed}s`;
+      document.getElementById('sSave').style.color='#8a6a20';
+      rebakeTimer=setTimeout(pollRebake,1200);
+      return;
+    }
+    if(j.rc===0){toast('距离场已更新，重开舆图即可看到');}
+    else {toast('重烘失败（rc='+j.rc+'）');}
+  }catch(e){toast('查询失败：'+e.message);}
+  drawStatus();
+}
 
 addEventListener('beforeunload',()=>{
   if(!edits.size) return;

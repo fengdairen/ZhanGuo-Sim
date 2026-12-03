@@ -29,7 +29,7 @@ import webbrowser
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent.parent
+ROOT = Path(__file__).resolve().parents[3]
 WEB = ROOT / "dist"            # 服务整个 dist/，页面才能相对取到 ../map-review/ditu.png
 DATA = ROOT / "data" / "map" / "rivers" / "river_segments.json"
 ACCESS = ROOT / ".cache" / "data_server_access.log"

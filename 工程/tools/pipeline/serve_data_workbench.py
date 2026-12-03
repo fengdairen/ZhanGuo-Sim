@@ -540,6 +540,38 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": True, "running": True})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/parcel/name"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                vid = int(data.get("id") or 0)
+                name = (data.get("name") or "").strip()[:24]
+                terrain = (data.get("terrain") or "plain").strip()[:16]
+                if vid <= 0:
+                    return self._json({"error": "id 必须 > 0"}, 400)
+                doc = json.loads(BORDERS.read_text(encoding="utf-8"))
+                claims = doc.get("claims") or []
+                key = f"p{vid:04d}"
+                hit = None
+                for c in claims:
+                    if str(c.get("id", "")).lower() == key:
+                        hit = c
+                        break
+                if hit is None:
+                    hit = {"id": key, "name": name, "kind": "pixel-only", "terrain": terrain,
+                           "ring": [], "holes": [], "area": 0, "seed": []}
+                    claims.append(hit)
+                    doc["claims"] = claims
+                else:
+                    hit["name"] = name
+                    hit["terrain"] = terrain
+                PARCEL_BAK.mkdir(parents=True, exist_ok=True)
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                (PARCEL_BAK / f"borders-{stamp}.json").write_bytes(BORDERS.read_bytes())
+                atomic_write(BORDERS, json.dumps(doc, ensure_ascii=False))
+                return self._json({"ok": True, "id": vid, "name": name, "terrain": terrain})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/parcel/clear_id"):
             try:
                 n = int(self.headers.get("Content-Length") or 0)

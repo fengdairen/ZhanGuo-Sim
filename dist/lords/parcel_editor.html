@@ -11,57 +11,102 @@
   #cv{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
   .panel{position:absolute;background:rgba(250,243,226,.97);border:1px solid var(--line);
     border-radius:8px;box-shadow:0 6px 22px rgba(40,26,12,.28)}
-  #bar{top:10px;left:10px;right:10px;padding:7px 9px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;z-index:5}
+  #bar{top:10px;left:10px;right:300px;padding:7px 9px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;z-index:5}
   button{font:inherit;font-size:12.5px;padding:5px 10px;border-radius:6px;cursor:pointer;
     border:1px solid var(--line);background:var(--card);color:var(--ink)}
   button.on{background:var(--accent);border-color:var(--accent);color:#fff}
   button:disabled{opacity:.45;cursor:default}
+  #side{top:10px;right:10px;width:280px;bottom:10px;padding:10px 12px;z-index:5;overflow:auto}
+  #side h4{margin:2px 0 8px;font-size:12px;color:#8a7350;font-weight:600;letter-spacing:.05em}
+  #side label{display:block;font-size:12px;color:#6b5a44;margin:8px 0 3px}
+  #side input[type=text],#side select{width:100%;font:inherit;padding:5px 7px;border-radius:6px;
+    border:1px solid var(--line);background:#fffdf6;color:var(--ink)}
   #sw{display:inline-block;width:14px;height:14px;border:1px solid #6b5a44;border-radius:3px;vertical-align:-2px}
   #status{position:absolute;left:10px;bottom:10px;padding:5px 10px;font-size:12px;color:#5d4c37;z-index:5}
+  #hint{position:absolute;right:300px;bottom:10px;padding:5px 10px;font-size:11.5px;color:#7a6547;z-index:5;max-width:520px}
   #toast{position:absolute;left:50%;top:58px;transform:translateX(-50%);padding:6px 14px;
     background:rgba(40,26,12,.88);color:#f3e8cf;border-radius:7px;opacity:0;transition:.2s;z-index:9;pointer-events:none}
   #toast.on{opacity:1}
   .k{color:#8a7350}
-  #hint{position:absolute;right:10px;bottom:10px;padding:5px 10px;font-size:11.5px;color:#7a6547;z-index:5}
+  #quick{display:flex;gap:4px;margin-top:6px}
+  #quick button{width:30px;height:26px;padding:0;font-size:11.5px;line-height:24px;text-align:center}
+  #idBox{font-size:20px;font-weight:600;letter-spacing:.02em}
+  .row{display:flex;gap:6px}
+  .row>*{flex:1}
+  #selInfo{font-size:11.5px;color:#7a6547;line-height:1.7}
 </style>
 </head>
 <body>
 <canvas id="cv"></canvas>
 
 <div id="bar" class="panel">
-  <button id="tPaint" class="on">画笔</button>
-  <button id="tErase">橡皮</button>
-  <button id="tPick">取色</button>
+  <button id="tPaint" class="on" title="画笔 (B)">画笔</button>
+  <button id="tErase" title="橡皮 (E)">橡皮</button>
+  <button id="tPick" title="取色 (I)">取色</button>
+  <button id="tSelect" title="选择 (V)：点地块查看与改名">选择</button>
   <span class="k">当前</span><span id="sw"></span><b id="curId">—</b><span id="curName" class="k"></span>
-  <button id="bNew">新建地块</button>
-  <button id="bClear">清空这块</button>
-  <button id="bUndo">撤销</button>
-  <button id="bRebake" title="把 parcel_id 重算成距离场（约 17 s）；舆图重开就生效">重烘距离场</button>
+  <button id="bNew" title="新建地块">新建</button>
+  <button id="bClear" title="清空当前地块">清空</button>
+  <button id="bUndo" title="撤销上一批（Ctrl+Z）">撤销</button>
+  <button id="bRebake" title="重算距离场（约 18 s）">重烘距离场</button>
+  <label style="font-size:12px;color:#6b5a44;margin-left:4px">
+    <input type="checkbox" id="cbRiver"> 河流图层
+  </label>
   <span style="flex:1"></span>
-  <button id="bFit">全图(0)</button>
+  <button id="bFit" title="全图 (0)">全图</button>
+</div>
+
+<div id="side" class="panel">
+  <h4>地块</h4>
+  <div class="row" style="align-items:center">
+    <div id="idBox">—</div>
+    <div style="flex:1;text-align:right"><span id="sw2"></span></div>
+  </div>
+  <div id="selInfo">　</div>
+
+  <label>名称</label>
+  <input type="text" id="nameInput" placeholder="选一个地块后填写">
+  <label>地形</label>
+  <select id="terrainSel">
+    <option value="plain">平原 plain</option>
+    <option value="mountain">山地 mountain</option>
+    <option value="hill">丘陵 hill</option>
+    <option value="forest">林地 forest</option>
+    <option value="marsh">沼泽 marsh</option>
+    <option value="desert">沙地 desert</option>
+  </select>
+  <div class="row" style="margin-top:8px">
+    <button id="bSaveName">保存名称</button>
+  </div>
+
+  <h4 style="margin-top:14px">快选（数字键 1–9）</h4>
+  <div id="quick"></div>
+
+  <h4 style="margin-top:14px">图层</h4>
+  <div style="font-size:12px;color:#6b5a44;line-height:1.8">
+    河流图层：只读叠加，画地块时对位用。<br>
+    勾选后载入一次（约 62 MB）。
+  </div>
 </div>
 
 <div id="status" class="panel">
   <span id="sPos">—</span> · <span id="sZoom">—</span> · <span id="sSave">未改</span>
 </div>
-<div id="hint" class="panel">滚轮缩放 · 右键/中键拖动平移 · 左键画</div>
+<div id="hint" class="panel">滚轮缩放 · 右键/中键平移 · 左键画 · 1–9 快选 · V 选择 · 0 全图</div>
 <div id="toast"></div>
 
 <script>
 const cv=document.getElementById('cv'), ctx=cv.getContext('2d',{alpha:false});
 const W_CANVAS=9101, H_CANVAS=8509;
-let W=0,H=0, ids=null, names=new Map(), LUT=new Uint32Array(4096);
+let W=0,H=0, ids=null, water=null, names=new Map(), terrains=new Map(), LUT=new Uint32Array(4096);
 const view={scale:0.1,tx:0,ty:0};
-let tool='paint', curId=1;
-const edits=new Map();          // idx -> new id
-const batch=[];                 // 未保存的 [x,y,old,new]
-let lastBatch=null;             // 上一批保存的反向补丁
-let saveState='idle', saveRetry=0, saveTimer=null, pending=null, lastSaved='';
-let mouseWorld=null;
+let tool='paint', curId=1, selected=null;
+const edits=new Map(), batch=[];
+let lastBatch=null, saveState='idle', saveRetry=0, saveTimer=null, pending=null, lastSaved='';
+let mouseWorld=null, quick=[], quickCap=9;
 
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('on');
   clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),1600);}
-
 function hsl2rgb(h,s,l){const f=n=>{const k=(n+h*12)%12,a=s*Math.min(l,1-l);
   return l-a*Math.max(-1,Math.min(k-3,Math.min(9-k,1)));};
   return [Math.round(f(0)*255),Math.round(f(8)*255),Math.round(f(4)*255)];}
@@ -74,7 +119,7 @@ function buildLUT(){
     const c=hsl2rgb(h, i===curId?0.70:0.45, i===curId?0.45:0.66);
     put(i,c[0],c[1],c[2]);
   }
-  for(let i=1500;i<=1530;i++) put(i,150,205,225);   // 湖
+  for(let i=1500;i<=1530;i++) put(i,150,205,225);
   for(let i=1531;i<4096;i++) put(i,120,120,120);
 }
 
@@ -85,22 +130,36 @@ function fitAll(){
   draw();
 }
 function screenToWorld(sx,sy){return [(sx-view.tx)/view.scale,(sy-view.ty)/view.scale];}
+function idAt(x,y){
+  if(!ids||x<0||y<0||x>=W||y>=H) return 0;
+  return ids[y*W+x];
+}
 
 function draw(){
   if(!ids) return;
   const vw=cv.width,vh=cv.height,s=view.scale;
   const img=ctx.createImageData(vw,vh), buf=new Uint32Array(img.data.buffer);
   const paper=LUT[0];
-  ctx.fillStyle='#4a3f33'; ctx.fillRect(0,0,vw,vh);
-  // 地图在屏幕上的矩形（世界坐标 = 画布像素）
   for(let sy=0;sy<vh;sy++){
-    const wy=(sy-view.ty)/s;
-    const base=sy*vw;
+    const wy=(sy-view.ty)/s, base=sy*vw;
     if(wy<0||wy>=H){ buf.fill(paper,base,base+vw); continue; }
     const row=(wy|0)*W;
     for(let sx=0;sx<vw;sx++){
       const wx=(sx-view.tx)/s;
-      buf[base+sx]=(wx<0||wx>=W)?paper:LUT[ids[row+(wx|0)]];
+      if(wx<0||wx>=W){ buf[base+sx]=paper; continue; }
+      const i=row+(wx|0);
+      const v=ids[i];
+      if(selected!==null && v===selected){
+        const c=LUT[v]||0;
+        const r=Math.min(255,(c&255)+70), g=Math.min(255,((c>>8)&255)+70), b=Math.min(255,((c>>16)&255)+70);
+        buf[base+sx]=(255<<24)|(b<<16)|(g<<8)|r;
+      } else {
+        buf[base+sx]=LUT[v];
+      }
+      if(water && s>=1.5){
+        const wv=water[i];
+        if(wv) buf[base+sx]= wv<=182 ? 0xff8a5a2f : (wv<=213 ? 0xffd0a070 : 0xff6a6a6a);
+      }
     }
   }
   ctx.putImageData(img,0,0);
@@ -124,20 +183,49 @@ function drawStatus(){
   se.onclick=()=>{if(edits.size)save(true);};
   document.getElementById('sPos').textContent=mouseWorld?`x ${Math.round(mouseWorld[0])} y ${Math.round(mouseWorld[1])}`:'—';
   document.getElementById('sZoom').textContent=`缩放 ${view.scale.toFixed(2)}×`;
-  document.getElementById('curId').textContent=curId;
+  document.getElementById('curId').textContent=curId||'—';
   document.getElementById('curName').textContent=names.get(curId)||'';
-  const v=LUT[curId]||0;
-  document.getElementById('sw').style.background=`rgb(${v&255},${(v>>8)&255},${(v>>16)&255})`;
+  const v=LUT[curId]||0, col=`rgb(${v&255},${(v>>8)&255},${(v>>16)&255})`;
+  document.getElementById('sw').style.background=col;
+  document.getElementById('sw2').style.background=col;
+  document.getElementById('idBox').textContent=curId?('p'+String(curId).padStart(4,'0')):'—';
+}
+
+function setCur(id, pushQuick=true){
+  if(!id) return;
+  curId=id;
+  if(pushQuick){ quick=[id].concat(quick.filter(q=>q!==id)).slice(0,quickCap); renderQuick(); }
+  buildLUT(); syncPanel(); draw();
+}
+function renderQuick(){
+  const box=document.getElementById('quick'); box.innerHTML='';
+  for(let i=0;i<quickCap;i++){
+    const b=document.createElement('button');
+    const id=quick[i];
+    b.textContent=id?id:(i+1);
+    b.title=id?('p'+String(id).padStart(4,'0')+' '+(names.get(id)||'')):('空（按 '+(i+1)+' 无动作）');
+    if(id) b.onclick=()=>setCur(id); else b.disabled=true;
+    box.appendChild(b);
+  }
+}
+function syncPanel(){
+  document.getElementById('nameInput').value=names.get(curId)||'';
+  document.getElementById('terrainSel').value=terrains.get(curId)||'plain';
+  document.getElementById('selInfo').textContent = selected!==null
+    ? `已选中 p${String(selected).padStart(4,'0')} · ${countPixels(selected)} 像素`
+    : '（用「选择」工具点一个地块）';
+}
+function countPixels(id){
+  let n=0; for(let i=0;i<ids.length;i++) if(ids[i]===id) n++;
+  return n;
 }
 
 function setPixel(x,y,v){
   if(x<0||y<0||x>=W||y>=H) return;
   const i=y*W+x, old=ids[i];
   if(old===v) return;
-  ids[i]=v; edits.set(i,v); batch.push([x,y,old,v]);
-  mirror(); scheduleSave();
+  ids[i]=v; edits.set(i,v); batch.push([x,y,old,v]); mirror(); scheduleSave();
 }
-
 function scheduleSave(){clearTimeout(pending);pending=setTimeout(()=>save(false),1200);drawStatus();}
 function mirror(){try{localStorage.setItem('parcel.pending',JSON.stringify([...edits.entries()]));}catch(_){}}
 function clearMirror(){try{localStorage.removeItem('parcel.pending');}catch(_){}}
@@ -165,39 +253,68 @@ async function save(force){
 
 async function undoLast(){
   if(!lastBatch||!lastBatch.length){toast('没有可撤销的批次');return;}
-  const payload=lastBatch.map(([x,y,v])=>[x,y,v]);
   try{
     const r=await fetch('/api/parcel/save',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({edits:payload})});
+      body:JSON.stringify({edits:lastBatch})});
     const j=await r.json();
     if(!r.ok||j.error) throw new Error(j.error||'');
     for(const [x,y,v] of lastBatch) ids[y*W+x]=v;
-    toast('已撤销上一批（'+lastBatch.length+' 像素）');
-    lastBatch=null; draw();
+    toast('已撤销上一批（'+lastBatch.length+' 像素）'); lastBatch=null; draw();
   }catch(e){toast('撤销失败：'+e.message);}
 }
 
 async function newParcel(){
-  let max=0;
-  for(let i=0;i<ids.length;i++){const v=ids[i]; if(v<1500&&v>max) max=v;}
+  let max=0; for(let i=0;i<ids.length;i++){const v=ids[i]; if(v<1500&&v>max) max=v;}
   const next=max+1;
   if(next>=1500){toast('地块号用完了（上限 1499）');return;}
-  curId=next; buildLUT(); draw();
-  toast('新地块 p'+String(next).padStart(4,'0')+'，开始画吧');
+  setCur(next); toast('新地块 p'+String(next).padStart(4,'0')+'，开始画吧');
 }
 
 async function clearCurrent(){
+  if(!curId) return;
   if(!confirm(`把 p${String(curId).padStart(4,'0')} 的像素全部清成 0？`)) return;
   try{
     const r=await fetch('/api/parcel/clear_id',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({id:curId})});
     const j=await r.json();
     if(!r.ok||j.error) throw new Error(j.error||'');
-    // 本地同步
     for(let i=0;i<ids.length;i++) if(ids[i]===curId) ids[i]=0;
     edits.clear(); batch.length=0; clearMirror();
     toast(`已清空 ${j.cleared} 像素`); draw();
   }catch(e){toast('清空失败：'+e.message);}
+}
+
+async function saveName(){
+  if(!curId) return;
+  const name=document.getElementById('nameInput').value.trim();
+  const terrain=document.getElementById('terrainSel').value;
+  try{
+    const r=await fetch('/api/parcel/name',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({id:curId,name,terrain})});
+    const j=await r.json();
+    if(!r.ok||j.error) throw new Error(j.error||'');
+    names.set(curId,name); terrains.set(curId,terrain);
+    toast('已保存：p'+String(curId).padStart(4,'0')+' '+(name||'（无名）'));
+    draw(); renderQuick();
+  }catch(e){toast('保存失败：'+e.message);}
+}
+
+async function toggleRiver(on){
+  if(on && !water){
+    toast('载入河流图层…');
+    try{
+      const r=await fetch('/api/water/raw',{cache:'no-store'});
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      const w=+r.headers.get('X-W'), h=+r.headers.get('X-H');
+      water=new Uint8Array(await r.arrayBuffer());
+      if(water.length!==w*h) throw new Error('河流图大小不对');
+      toast('河流图层已载入');
+    }catch(e){ water=null; document.getElementById('cbRiver').checked=false;
+      toast('河流图层载入失败：'+e.message); }
+  }
+  if(!on) water=null;
+  document.getElementById('cbRiver').checked=!!water;
+  draw();
 }
 
 let drag=null;
@@ -211,13 +328,20 @@ cv.addEventListener('wheel',e=>{
 cv.addEventListener('pointerdown',e=>{
   const mx=e.clientX,my=e.clientY,[wx,wy]=screenToWorld(mx,my);
   if(e.button===1||e.button===2||e.shiftKey){drag={type:'pan',mx,my,tx:view.tx,ty:view.ty};return;}
+  const x=Math.floor(wx), y=Math.floor(wy);
   if(tool==='pick'){
-    const x=Math.floor(wx),y=Math.floor(wy);
-    if(x>=0&&y>=0&&x<W&&y<H){curId=ids[y*W+x];buildLUT();draw();toast('取到 p'+curId);}
+    const id=idAt(x,y); if(id){ setCur(id); toast('取到 p'+id); }
     return;
   }
-  drag={type:'paint',lx:Math.floor(wx),ly:Math.floor(wy)};
-  setPixel(Math.floor(wx),Math.floor(wy), tool==='erase'?0:curId); draw();
+  if(tool==='select'){
+    const id=idAt(x,y);
+    selected=id||null;
+    if(id) setCur(id);
+    syncPanel(); draw();
+    return;
+  }
+  drag={type:'paint',lx:x,ly:y};
+  setPixel(x,y, tool==='erase'?0:curId); draw();
 });
 
 cv.addEventListener('pointermove',e=>{
@@ -227,7 +351,6 @@ cv.addEventListener('pointermove',e=>{
   if(drag.type==='pan'){view.tx=drag.tx+(mx-drag.mx);view.ty=drag.ty+(my-drag.my);draw();return;}
   if(drag.type==='paint'){
     const x=Math.floor(wx),y=Math.floor(wy);
-    // 正交阶梯连过去
     let cx=drag.lx,cy=drag.ly;
     while(cx!==x||cy!==y){
       if(cx!==x&&(cy===y||Math.abs(x-cx)>=Math.abs(y-cy))) cx+=Math.sign(x-cx);
@@ -242,31 +365,37 @@ addEventListener('pointerup',()=>{drag=null;});
 cv.addEventListener('contextmenu',e=>e.preventDefault());
 
 addEventListener('keydown',e=>{
-  if(e.target.tagName==='INPUT') return;
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();save(true);}
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();undoLast();}
-  if(e.key==='0'){fitAll();}
-  if(e.key==='b'||e.key==='1'){setTool('paint');}
-  if(e.key==='e'||e.key==='2'){setTool('erase');}
-  if(e.key==='i'||e.key==='3'){setTool('pick');}
+  if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT') return;
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();save(true);return;}
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();undoLast();return;}
+  if(e.key>='1'&&e.key<='9'){const id=quick[+e.key-1]; if(id) setCur(id); return;}
+  if(e.key==='0'){fitAll();return;}
+  const k=e.key.toLowerCase();
+  if(k==='b'){setTool('paint');}
+  if(k==='e'){setTool('erase');}
+  if(k==='i'){setTool('pick');}
+  if(k==='v'){setTool('select');}
 });
 
 function setTool(t){
   tool=t;
-  for(const [id,k] of [['tPaint','paint'],['tErase','erase'],['tPick','pick']])
+  for(const [id,k] of [['tPaint','paint'],['tErase','erase'],['tPick','pick'],['tSelect','select']])
     document.getElementById(id).classList.toggle('on',t===k);
-  cv.style.cursor=t==='pick'?'copy':'crosshair';
+  cv.style.cursor=t==='pick'?'copy':(t==='select'?'pointer':'crosshair');
   draw();
 }
 
 document.getElementById('tPaint').onclick=()=>setTool('paint');
 document.getElementById('tErase').onclick=()=>setTool('erase');
 document.getElementById('tPick').onclick=()=>setTool('pick');
+document.getElementById('tSelect').onclick=()=>setTool('select');
 document.getElementById('bNew').onclick=newParcel;
 document.getElementById('bClear').onclick=clearCurrent;
 document.getElementById('bUndo').onclick=undoLast;
 document.getElementById('bFit').onclick=fitAll;
-document.getElementById('bRebake').onclick=rebake;
+document.getElementById('bSaveName').onclick=saveName;
+document.getElementById('cbRiver').onchange=e=>toggleRiver(e.target.checked);
+document.getElementById('nameInput').addEventListener('keydown',e=>{if(e.key==='Enter')saveName();});
 
 let rebakeTimer=null;
 async function rebake(){
@@ -274,8 +403,7 @@ async function rebake(){
     const r=await fetch('/api/parcel/rebake',{method:'POST'});
     const j=await r.json();
     if(!r.ok||j.error){toast('启动失败：'+(j.error||r.status));return;}
-    toast('开始重烘距离场（约 17 s）…');
-    pollRebake();
+    toast('开始重烘距离场（约 18 s）…'); pollRebake();
   }catch(e){toast('启动失败：'+e.message);}
 }
 async function pollRebake(){
@@ -285,14 +413,13 @@ async function pollRebake(){
     if(j.running){
       document.getElementById('sSave').textContent=`重烘距离场… ${j.elapsed}s`;
       document.getElementById('sSave').style.color='#8a6a20';
-      rebakeTimer=setTimeout(pollRebake,1200);
-      return;
+      rebakeTimer=setTimeout(pollRebake,1200); return;
     }
-    if(j.rc===0){toast('距离场已更新，重开舆图即可看到');}
-    else {toast('重烘失败（rc='+j.rc+'）');}
+    toast(j.rc===0?'距离场已更新，重开舆图即可看到':'重烘失败（rc='+j.rc+'）');
   }catch(e){toast('查询失败：'+e.message);}
   drawStatus();
 }
+document.getElementById('bRebake').onclick=rebake;
 
 addEventListener('beforeunload',()=>{
   if(!edits.size) return;
@@ -306,7 +433,7 @@ addEventListener('resize',resize);
 
 async function boot(){
   toast('读取地块像素图…');
-  const [raw,mre] = await Promise.all([
+  const [raw,mre]=await Promise.all([
     fetch('/api/parcel/raw',{cache:'no-store'}),
     fetch('/api/parcel/meta',{cache:'no-store'})
   ]);
@@ -314,23 +441,20 @@ async function boot(){
   W=+raw.headers.get('X-W'); H=+raw.headers.get('X-H');
   if(!W||!H) throw new Error('服务没有返回 X-W/X-H');
   const buf=await raw.arrayBuffer();
-  if(buf.byteLength !== W*H*2) throw new Error(`地块图大小不对：${buf.byteLength} 字节，应为 ${W*H*2}`);
+  if(buf.byteLength!==W*H*2) throw new Error(`地块图大小不对：${buf.byteLength} 字节，应为 ${W*H*2}`);
   ids=new Uint16Array(buf);
-  let n=0; for(let i=0;i<ids.length;i+=97) if(ids[i]) n++;
-  console.log(`parcel map ${W}x${H} · ${(n/ (ids.length/97) *100).toFixed(0)}% 有主`);
   const meta=await mre.json();
-  for(const p of (meta.parcels||[])) names.set(p.id, (p.name||'') + (p.kind?(' · '+p.kind):''));
-  // 恢复上次没存成功的
+  for(const p of (meta.parcels||[])){ names.set(p.id,p.name||''); terrains.set(p.id,p.terrain||'plain'); }
+
   try{
     const pend=JSON.parse(localStorage.getItem('parcel.pending')||'[]');
-    if(pend.length){
-      for(const [i,v] of pend){ ids[i]=v; edits.set(i,v); }
-      toast(`恢复了上次未保存的 ${pend.length} 个像素，正在补存…`);
-      scheduleSave();
-    }
+    if(pend.length){ for(const [i,v] of pend){ ids[i]=v; edits.set(i,v); }
+      toast(`恢复了上次未保存的 ${pend.length} 个像素，正在补存…`); scheduleSave(); }
   }catch(_){}
+
   buildLUT(); resize(); fitAll();
-  toast(`已载入 ${W}×${H} · ${names.size} 个地块`);
+  quick=[]; renderQuick(); syncPanel();
+  toast(`已载入 ${W}×${H} · ${names.size} 个地块（1–9 快选，V 选择）`);
 }
 boot().catch(e=>{
   toast('载入失败：'+e.message);

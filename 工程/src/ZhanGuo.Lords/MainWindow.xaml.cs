@@ -40,7 +40,16 @@ public partial class MainWindow : Window
                 OpenEditor("/lords/parcel_editor.html");
             }));
 
-        Cards.Children.Add(Card("水体编辑器", "河/湖/海岸的像素画布（把现在的临时页面搬进来）。", "待建", false, null));
+        Cards.Children.Add(Card(
+            "河流编辑器",
+            "独立的水体画布：河/湖/海岸的像素编辑。地块编辑器里只作为只读图层叠加对位。",
+            "可用", true,
+            async () =>
+            {
+                var ok = await ServerHost.EnsureAsync(SetStatus);
+                if (!ok) return;
+                OpenEditor("/map-review/water_editor.html");
+            }));
         Cards.Children.Add(Card("地块归属", "按地块刷国家与势力（现为独立网页）。", "待建", false, null));
         Cards.Children.Add(Card("烘焙与门禁", "ID → 距离场 → 边界 → 归属，一条链跑完。", "待建", false, null));
         Cards.Children.Add(Card("舆图", "启动 Godot 阅览器并跳到指定地块。", "待建", false, null));

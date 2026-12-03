@@ -75,8 +75,8 @@
 
     <h4>地方势力（lcolor 会与国色中和，显示为实际颜色）</h4>
     <table id="factions">
-      <thead><tr><th style="width:26%">ltag 势力名</th><th style="width:20%">subltag</th>
-        <th style="width:22%">lcolor</th><th style="width:12%">中和后</th><th style="width:12%">贡赋</th><th></th></tr></thead>
+      <thead><tr><th style="width:30%">ltag 势力名</th><th style="width:22%">subltag</th>
+        <th style="width:24%">lcolor</th><th style="width:14%">中和后</th><th></th></tr></thead>
       <tbody></tbody>
     </table>
     <div style="margin-top:8px"><button id="bAddFac">＋ 添加势力</button></div>
@@ -158,15 +158,13 @@ function renderFactions(){
       <td><input value="${(f.subltag||'').replace(/"/g,'&quot;')}"></td>
       <td><input value="${f.lcolor||f.color||'#cccccc'}"></td>
       <td><span class="sw" style="display:inline-block;background:${mixHex(base,f.lcolor||f.color||'#cccccc')}"></span></td>
-      <td><input value="${f.tribute??0.3}" style="width:60px"></td>
       <td><button title="删除">✕</button></td>`;
-    const [tagI,subI,colI,tri]=tr.querySelectorAll('input');
+    const [tagI,subI,colI]=tr.querySelectorAll('input');
     const del=tr.querySelector('button');
-    if(!tagI||!subI||!colI||!tri||!del) return;
+    if(!tagI||!subI||!colI||!del) return;
     tagI.oninput=()=>{f.ltag=tagI.value; dirty=true;};
     subI.oninput=()=>{f.subltag=subI.value; dirty=true;};
     colI.oninput=()=>{f.lcolor=colI.value.trim(); tr.querySelectorAll('.sw')[0].style.background=mixHex(base,f.lcolor); dirty=true;};
-    tri.oninput=()=>{f.tribute=parseFloat(tri.value)||0; dirty=true;};
     del.onclick=()=>{factions=factions.filter(x=>x!==f); dirty=true; renderFactions();};
     tb.appendChild(tr);
   }
@@ -260,7 +258,7 @@ document.getElementById('bAdd').onclick=()=>{
 document.getElementById('bAddFac').onclick=()=>{
   if(!cur) return;
   factions.push({id:'f'+Date.now().toString(36),nation:cur.id,ltag:'新势力',subltag:'',
-    lcolor:cur.color||'#cccccc',tribute:0.3});
+    lcolor:cur.color||'#cccccc'});
   dirty=true; renderFactions();
 };
 renderPalette();

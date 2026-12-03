@@ -144,8 +144,8 @@ public static class Actions
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/pipeline.html") }),
             new(GroupEditors, "水体像素编辑器", "河/湖/海岸的像素画布：画笔/橡皮/吸管/正交连线；Enter 飞下一处存疑断点，Ctrl+S 存盘。",
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/water_editor.html") }),
-            new(GroupEditors, "边界 / 地块编辑器", "画地块的地方（当前主战场）；生成地块后会弹窗用城内城邑命名。",
-                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/border_editor.html") }),
+            new(GroupEditors, "地块编辑器（像素）", "诸侯编辑器里的地块画布；旧的矢量边界编辑器已归档（archive/2026-12-03-矢量时代）。",
+                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/lords/parcel_editor.html") }),
             new(GroupEditors, "地块归属控制台", "选国家 → 左键单击/滑动分配，右键单击取消，右键/中键拖动平移。",
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/parcel_owners.html") }),
             new(GroupEditors, "河流描迹器", "river-editor：河网/湖泽/海岸描迹。",
@@ -160,12 +160,6 @@ public static class Actions
             // ---------------- 归档（旧工具，不再维护） ----------------
             new(GroupLegacy, "数据台首页（旧）", "dist/index.html：旧入口页，现在只作对照。",
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/") }),
-            new(GroupLegacy, "城邑编辑器（弃用）", "city_editor：按城维护的旧归属思路；现在按地块归属。",
-                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/city_editor.html") }),
-            new(GroupLegacy, "地名表（旧）", "names.html。",
-                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/names.html") }),
-            new(GroupLegacy, "人口表（旧）", "pop_table.html。",
-                new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-review/pop_table.html") }),
             new(GroupLegacy, "矢量地图（旧）", "map-vector/map.html（河流/海岸/湖的矢量预览）。",
                 new[] { new Step(StepMode.EnsureServer, ServerUrl + "/map-vector/map.html") }),
 

@@ -38,12 +38,14 @@
 
 ```
 /
-├── 启动台.cmd                      唯一入口：构建并打开本地工具台（启动/烘焙/编辑器都在里面）
+├── 诸侯编辑器.cmd                  新入口：像素图时代的工作台（地块编辑器；WPF + 内嵌 WebView2）
+├── 启动台.cmd                      旧入口：构建并打开本地工具台（保留到诸侯编辑器补齐功能）
 ├── 备份.xlsm                       数据模板（只读参考，别改）
 ├── Godot_v4.7.2-stable_mono_win64/  Godot 4.7.2 .NET 版（181 MB，不进库）
 ├── assets/                         源图与 PSD（source/ 七张原图、ditu.psd，不进库）
 ├── data/                           state.json + map/（城邑/部族/人口/归属/经济 + rivers/ vector/）
-├── dist/                           产物：index.html、river-editor/、map-review/、map-vector/
+├── archive/                        归档：矢量时代的编辑器与生成器（2026-12-03-矢量时代/）
+├── dist/                           产物：index.html、lords/、river-editor/、map-review/、map-vector/
 ├── docs/                           00 入口 + 1-设计 … 6-推演记录（见 docs/README.md）
 ├── materials/                      用户提供的原始材料（推演风格 / 军事设计）
 ├── src/
@@ -64,7 +66,7 @@
 
 ## 构建与运行
 
-日常入口：双击 **`启动台.cmd`**（构建并打开 `src\ZhanGuo.Launcher`，32 个动作带状态提示与日志，见 `docs/3-工程/43`）。
+日常入口：双击 **`诸侯编辑器.cmd`** 做地块编辑（WPF + 内嵌 WebView2）；烘焙/门禁暂时还在 **`启动台.cmd`**（`src\ZhanGuo.Launcher`，见 `docs/3-工程/43`）。
 下面这些是它的等价手敲版，给脚本/自动化用。
 
 构建前必须重定向 .NET 的写目录（沙箱不允许写用户目录）：

@@ -70,7 +70,7 @@ HTML = r"""<!doctype html>
 
 <script>
 const STEPS = [
-  { key: 'draw',  num: 1, title: '画地块',   link: 'border_editor.html',  action: null,
+  { key: 'draw',  num: 1, title: '画地块',   link: '../lords/parcel_editor.html',  action: null,
     meta: st => `${st.claims} 块` },
   { key: 'own',   num: 2, title: '分配归属', link: 'parcel_owners.html',  action: null,
     meta: st => `${st.owned} / ${st.claims} 已归属` },

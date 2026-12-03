@@ -37,7 +37,7 @@ public sealed class PipelineBoard
     {
         host.Children.Clear();
         Cards.Clear();
-        Add(host, 1, "画地块", "border_editor", onAction);
+        Add(host, 1, "画地块", "parcel_pixels", onAction);
         AddArrow(host);
         Add(host, 2, "分配归属", "parcel_owners", onAction);
         AddArrow(host);

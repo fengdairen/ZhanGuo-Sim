@@ -303,8 +303,8 @@ public partial class MainWindow : Window
     {
         switch (key)
         {
-            case "border_editor":
-                await RunAsync(FindAction("边界 / 地块编辑器"), null);
+            case "parcel_pixels":
+                await RunAsync(FindAction("地块编辑器（像素）"), null);
                 break;
             case "parcel_owners":
                 await RunAsync(FindAction("地块归属控制台"), null);

@@ -70,4 +70,46 @@ public static class ServerHost
     }
 
     public static string Url(string path) => BaseUrl + path;
+
+    /// <summary>跑一个烘焙脚本（dist / owners / id / border / graph），等它结束。</summary>
+    public static async Task<bool> RunBakeAsync(string name, Action<string> log)
+    {
+        try
+        {
+            using var body = new StringContent(
+                System.Text.Json.JsonSerializer.Serialize(new { name }),
+                System.Text.Encoding.UTF8, "application/json");
+            using var resp = await Http.SendAsync(new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/api/bake/run")
+            { Content = body });
+            if (!resp.IsSuccessStatusCode)
+            {
+                log($"烘焙 {name} 启动失败：{(int)resp.StatusCode}");
+                return false;
+            }
+            log($"烘焙 {name} 已开始…");
+            for (var i = 0; i < 900; i++)
+            {
+                await Task.Delay(1000);
+                var st = await Http.GetStringAsync($"{BaseUrl}/api/bake/run");
+                using var doc = System.Text.Json.JsonDocument.Parse(st);
+                var running = doc.RootElement.GetProperty("running").GetBoolean();
+                if (running)
+                {
+                    if (i % 5 == 0) log($"烘焙 {name}… {i + 1}s");
+                    continue;
+                }
+                var rc = doc.RootElement.TryGetProperty("rc", out var rcEl) && rcEl.ValueKind == System.Text.Json.JsonValueKind.Number
+                    ? rcEl.GetInt32() : -1;
+                log(rc == 0 ? $"烘焙 {name} 完成" : $"烘焙 {name} 失败（rc={rc}）");
+                return rc == 0;
+            }
+            log($"烘焙 {name} 超时");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            log("烘焙出错：" + ex.Message);
+            return false;
+        }
+    }
 }

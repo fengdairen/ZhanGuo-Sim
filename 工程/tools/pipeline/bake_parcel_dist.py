@@ -35,7 +35,7 @@ from PIL import Image
 REPO = Path(__file__).resolve().parents[3]
 ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 OUT_VISUAL = REPO / "dist/map-parcels"
-GATE_DIR = REPO / "v1122/03-门禁/reports"
+GATE_DIR = REPO / "工程/v1122/03-门禁/reports"
 
 MAX_D_DEFAULT = 32.0
 

@@ -33,7 +33,7 @@ dotnet build 工程\src\ZhanGuo.Map -c Debug
 工程\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe --path 工程\src\ZhanGuo.Map
 ```
 
-**旧工具台**：`启动台.cmd`（烘焙/门禁/归属控制台；功能逐步并入诸侯编辑器）。
+**其他功能**：河流编辑器、地块归属、烘焙、舆图——都在诸侯编辑器的卡片里。旧 `启动台.cmd` 已归档。
 
 ---
 

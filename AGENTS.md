@@ -41,8 +41,7 @@
 
 ```
 /
-├── 诸侯编辑器.cmd        入口：画地块（WPF + 内嵌 WebView2）
-├── 启动台.cmd            旧入口：烘焙/门禁/归属（逐步并入诸侯编辑器）
+├── 诸侯编辑器.cmd        唯一入口：地块/河流/归属/烘焙/舆图（WPF + 内嵌 WebView2）
 ├── 备份.xlsm             数据模板（只读）
 ├── AGENTS.md / README.md / .gitignore
 ├── docs/                 现行 5 篇（00–04）+ 封存-2026-12/
@@ -50,9 +49,9 @@
 ├── assets/ materials/    源图与原始材料
 ├── dist/                 网页产物：index.html、lords/、map-review/、water-editor/
 └── 工程/                 一切程序侧
-    ├── src/              Core / Workbench / Verify / Lords / Launcher / Game / Map
+    ├── src/              Core / Workbench / Verify / Lords / Game / Map
     ├── tools/            pipeline/（在用的脚本）、smoke/、legacy/
-    ├── archive/          2026-12-03-矢量时代/（已退役的编辑器与脚本）
+    ├── archive/          2026-12-03-矢量时代/、2026-12-04-启动台/
     ├── third_party/nuget/  WebView2 SDK（离线源）
     ├── Godot_v4.7.2-stable_mono_win64/
     ├── .cache/ .nuget/   构建缓存与包缓存
@@ -64,7 +63,7 @@
 
 ## 构建与运行
 
-日常入口：双击 **`诸侯编辑器.cmd`** 做地块编辑（WPF + 内嵌 WebView2）；烘焙/门禁暂时还在 **`启动台.cmd`**（`工程\src\ZhanGuo.Launcher`，见 `docs/01-诸侯编辑器.md`）。
+日常入口：双击 **`诸侯编辑器.cmd`**（WPF + 内嵌 WebView2）。地块、河流、归属、烘焙、舆图都在它的卡片里；旧启动台已归档到 `工程/archive/2026-12-04-启动台/`。
 下面这些是它的等价手敲版，给脚本/自动化用。
 
 构建前必须重定向 .NET 的写目录（沙箱不允许写用户目录）：

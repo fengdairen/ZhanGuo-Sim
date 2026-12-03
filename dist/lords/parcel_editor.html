@@ -64,8 +64,20 @@
   </div>
   <div id="selInfo">　</div>
 
-  <label>名称</label>
+  <label>专名（如「剧」）</label>
   <input type="text" id="nameInput" placeholder="选一个地块后填写">
+  <label>类别（如「邑」）</label>
+  <select id="kindSel">
+    <option value="">无（只有专名）</option>
+    <option value="都">都</option>
+    <option value="邑">邑</option>
+    <option value="地">地</option>
+    <option value="城">城</option>
+    <option value="山">山</option>
+    <option value="部">部</option>
+    <option value="关">关</option>
+    <option value="津">津</option>
+  </select>
   <label>地形</label>
   <select id="terrainSel">
     <option value="plain">平原 plain</option>
@@ -98,7 +110,8 @@
 <script>
 const cv=document.getElementById('cv'), ctx=cv.getContext('2d',{alpha:false});
 const W_CANVAS=9101, H_CANVAS=8509;
-let W=0,H=0, ids=null, water=null, names=new Map(), terrains=new Map(), LUT=new Uint32Array(4096);
+let W=0,H=0, ids=null, water=null, names=new Map(), kinds=new Map(), terrains=new Map(), LUT=new Uint32Array(4096);
+const fullName = id => (names.get(id)||'') + (kinds.get(id)||'');
 const view={scale:0.1,tx:0,ty:0};
 let tool='paint', curId=1, selected=null;
 const edits=new Map(), batch=[];
@@ -184,7 +197,7 @@ function drawStatus(){
   document.getElementById('sPos').textContent=mouseWorld?`x ${Math.round(mouseWorld[0])} y ${Math.round(mouseWorld[1])}`:'—';
   document.getElementById('sZoom').textContent=`缩放 ${view.scale.toFixed(2)}×`;
   document.getElementById('curId').textContent=curId||'—';
-  document.getElementById('curName').textContent=names.get(curId)||'';
+  document.getElementById('curName').textContent=fullName(curId);
   const v=LUT[curId]||0, col=`rgb(${v&255},${(v>>8)&255},${(v>>16)&255})`;
   document.getElementById('sw').style.background=col;
   document.getElementById('sw2').style.background=col;
@@ -203,13 +216,14 @@ function renderQuick(){
     const b=document.createElement('button');
     const id=quick[i];
     b.textContent=id?id:(i+1);
-    b.title=id?('p'+String(id).padStart(4,'0')+' '+(names.get(id)||'')):('空（按 '+(i+1)+' 无动作）');
+    b.title=id?('p'+String(id).padStart(4,'0')+' '+fullName(id)):('空（按 '+(i+1)+' 无动作）');
     if(id) b.onclick=()=>setCur(id); else b.disabled=true;
     box.appendChild(b);
   }
 }
 function syncPanel(){
   document.getElementById('nameInput').value=names.get(curId)||'';
+  document.getElementById('kindSel').value=kinds.get(curId)||'';
   document.getElementById('terrainSel').value=terrains.get(curId)||'plain';
   document.getElementById('selInfo').textContent = selected!==null
     ? `已选中 p${String(selected).padStart(4,'0')} · ${countPixels(selected)} 像素`
@@ -287,14 +301,15 @@ async function clearCurrent(){
 async function saveName(){
   if(!curId) return;
   const name=document.getElementById('nameInput').value.trim();
+  const kind=document.getElementById('kindSel').value;
   const terrain=document.getElementById('terrainSel').value;
   try{
     const r=await fetch('/api/parcel/name',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({id:curId,name,terrain})});
+      body:JSON.stringify({id:curId,name,kind,terrain})});
     const j=await r.json();
     if(!r.ok||j.error) throw new Error(j.error||'');
-    names.set(curId,name); terrains.set(curId,terrain);
-    toast('已保存：p'+String(curId).padStart(4,'0')+' '+(name||'（无名）'));
+    names.set(curId,name); kinds.set(curId,kind); terrains.set(curId,terrain);
+    toast('已保存：p'+String(curId).padStart(4,'0')+' '+(name+kind||'（无名）'));
     draw(); renderQuick();
   }catch(e){toast('保存失败：'+e.message);}
 }
@@ -444,7 +459,9 @@ async function boot(){
   if(buf.byteLength!==W*H*2) throw new Error(`地块图大小不对：${buf.byteLength} 字节，应为 ${W*H*2}`);
   ids=new Uint16Array(buf);
   const meta=await mre.json();
-  for(const p of (meta.parcels||[])){ names.set(p.id,p.name||''); terrains.set(p.id,p.terrain||'plain'); }
+  for(const p of (meta.parcels||[])){
+    names.set(p.id,p.name||''); kinds.set(p.id,p.kind||''); terrains.set(p.id,p.terrain||'plain');
+  }
 
   try{
     const pend=JSON.parse(localStorage.getItem('parcel.pending')||'[]');

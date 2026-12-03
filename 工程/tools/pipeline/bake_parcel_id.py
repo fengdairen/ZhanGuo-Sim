@@ -159,6 +159,18 @@ def mask_of(c: dict, size, canvas) -> np.ndarray:
     return np.asarray(m, dtype=bool)
 
 
+NAME_KINDS = "都邑地城山部关津"
+
+
+def disp_name(c: dict) -> str:
+    """双名法：专名 + 类别（剧 + 邑 = 剧邑）。老数据没有 kind 时拆一次。"""
+    name = (c.get("name") or "").strip()
+    kind = (c.get("kind") or "").strip()
+    if not kind and len(name) > 1 and name[-1] in NAME_KINDS:
+        return name
+    return name + kind
+
+
 def write_palette(claims: list[dict], max_id: int = 2048) -> None:
     pal = Image.new("RGBA", (max_id, 1), (0, 0, 0, 0))
     dr = ImageDraw.Draw(pal)
@@ -173,7 +185,7 @@ def write_palette(claims: list[dict], max_id: int = 2048) -> None:
         wr.writerow(["parcel_id", "name", "hex"])
         for c in sorted(claims, key=pid_of):
             r, g, b = parcel_color(pid_of(c))
-            wr.writerow([c["id"], c.get("name", ""), f"#{r:02x}{g:02x}{b:02x}"])
+            wr.writerow([c["id"], disp_name(c), f"#{r:02x}{g:02x}{b:02x}"])
 
 
 def audit(claims, raw_png: bytes, size, canvas) -> dict:
@@ -306,7 +318,7 @@ def draw_labels(img: Image.Image, claims, view, canvas) -> None:
         x, y = (seed[0] - x0) * s, (seed[1] - y0) * s
         x, y = nearest_own_pixel(vis_ids, pid_of(c), x, y)
         try:
-            dr.text((x, y), c.get("name") or c["id"], font=font, anchor="mm",
+            dr.text((x, y), disp_name(c) or c["id"], font=font, anchor="mm",
                     fill=(30, 24, 18), stroke_width=2, stroke_fill=(250, 246, 236))
         except Exception:
             pass
@@ -361,7 +373,11 @@ def main() -> int:
     existing = OUT_ASSETS / f"parcel_id_{args.id_width}.png.bin"
     if existing.exists() and not args.redraw:
         print("[guard] parcel_id 已存在，按“像素即真相”跳过重画。")
-        print("        确实要从 claims 重烘请加 --redraw（会覆盖编辑器里的像素改动）。")
+        print("        只刷新名字/调色板（parcel_colors.csv）。要从 claims 重画加 --redraw。")
+        _claims, _canvas = load_claims()
+        if _claims:
+            write_palette(_claims)
+            print(f"        已刷新 parcel_colors.csv（{len(_claims)} 条，名字按双名法合成）")
         return 0
 
     t0 = time.time()

@@ -136,6 +136,16 @@ WATER_ID = ROOT / "工程" / "src/ZhanGuo.Map/assets/map/water_id_8192.png.bin"
 PARCEL_ID = ROOT / "工程" / "src/ZhanGuo.Map/assets/map/parcel_id_8192.png.bin"
 PARCEL_BAK = ROOT / "data" / "map" / "_editor" / "_backup"
 PARCEL_REBAKE = {"running": False, "started": 0.0, "rc": None, "log": ""}
+BAKE_STATE = {"running": False, "started": 0.0, "rc": None, "log": "", "name": ""}
+BAKE_SCRIPTS = {
+    "dist": "bake_parcel_dist.py",
+    "owners": "derive_parcel_owners.py",
+    "id": "bake_parcel_id.py",
+    "border": "bake_parcel_border.py",
+    "graph": "bake_river_graph.py",
+    "holes": "fix_parcel_holes.py",
+    "names": "split_parcel_names.py",
+}
 WATER_BAK = ROOT / "data" / "map" / "water" / "_backup"
 WATER_BREAKS = ROOT / "data" / "map" / "water" / "water_breaks.json"
 WATER_LOG = ROOT / "data" / "map" / "water" / "water_edits.jsonl"
@@ -305,6 +315,14 @@ class Handler(SimpleHTTPRequestHandler):
                 ids = arr[:, :, 0].astype(np.uint16) | (arr[:, :, 1].astype(np.uint16) << 8)
                 return self._raw(ids.astype("<u2").tobytes(), "application/octet-stream",
                                  {"X-W": ids.shape[1], "X-H": ids.shape[0], "X-DTYPE": "u16le"})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/bake/run"):
+            try:
+                import time as _t
+                d = dict(BAKE_STATE)
+                d["elapsed"] = round(_t.time() - d["started"], 1) if d["started"] else 0
+                return self._json(d)
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/parcel/rebake"):
@@ -540,12 +558,42 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": True, "running": True})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/bake/run"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                name = (data.get("name") or "").strip()
+                if name not in BAKE_SCRIPTS:
+                    return self._json({"error": "未知的烘焙任务: " + name}, 400)
+                if BAKE_STATE["running"]:
+                    return self._json({"ok": True, "running": True, "note": "已有任务在跑"}, 202)
+                import subprocess, sys, threading
+                BAKE_STATE.update(running=True, started=time.time(), rc=None, log="", name=name)
+
+                def _work(script=BAKE_SCRIPTS[name], tag=name):
+                    path = ROOT / "工程" / "tools" / "pipeline" / script
+                    try:
+                        r = subprocess.run([sys.executable, str(path)], cwd=str(ROOT),
+                                           capture_output=True, text=True, timeout=1800)
+                        BAKE_STATE["rc"] = r.returncode
+                        BAKE_STATE["log"] = (r.stdout or "")[-4000:] + (r.stderr or "")[-1000:]
+                    except Exception as e:
+                        BAKE_STATE["rc"] = -1
+                        BAKE_STATE["log"] = str(e)
+                    finally:
+                        BAKE_STATE["running"] = False
+
+                threading.Thread(target=_work, daemon=True).start()
+                return self._json({"ok": True, "running": True, "name": name})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/parcel/name"):
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 data = json.loads(self.rfile.read(n).decode("utf-8"))
                 vid = int(data.get("id") or 0)
                 name = (data.get("name") or "").strip()[:24]
+                kind = (data.get("kind") or "").strip()[:2]
                 terrain = (data.get("terrain") or "plain").strip()[:16]
                 if vid <= 0:
                     return self._json({"error": "id 必须 > 0"}, 400)
@@ -558,18 +606,21 @@ class Handler(SimpleHTTPRequestHandler):
                         hit = c
                         break
                 if hit is None:
-                    hit = {"id": key, "name": name, "kind": "pixel-only", "terrain": terrain,
-                           "ring": [], "holes": [], "area": 0, "seed": []}
+                    hit = {"id": key, "name": name, "kind": kind, "color": "#cccccc",
+                           "terrain": terrain, "ring": [], "holes": [], "area": 0, "seed": [],
+                           "note": "pixel-only"}
                     claims.append(hit)
                     doc["claims"] = claims
                 else:
                     hit["name"] = name
+                    hit["kind"] = kind
                     hit["terrain"] = terrain
                 PARCEL_BAK.mkdir(parents=True, exist_ok=True)
                 stamp = time.strftime("%Y%m%d-%H%M%S")
                 (PARCEL_BAK / f"borders-{stamp}.json").write_bytes(BORDERS.read_bytes())
                 atomic_write(BORDERS, json.dumps(doc, ensure_ascii=False))
-                return self._json({"ok": True, "id": vid, "name": name, "terrain": terrain})
+                return self._json({"ok": True, "id": vid, "name": name, "kind": kind,
+                                   "terrain": terrain, "display": name + kind})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/parcel/clear_id"):

@@ -29,8 +29,8 @@
 **看舆图**：
 
 ```powershell
-dotnet build src\ZhanGuo.Map -c Debug
-.\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe --path src\ZhanGuo.Map
+dotnet build 工程\src\ZhanGuo.Map -c Debug
+工程\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe --path 工程\src\ZhanGuo.Map
 ```
 
 **旧工具台**：`启动台.cmd`（烘焙/门禁/归属控制台；功能逐步并入诸侯编辑器）。
@@ -40,8 +40,9 @@ dotnet build src\ZhanGuo.Map -c Debug
 ## 目录去哪看
 
 - 开工前：`AGENTS.md`（工作区约定）+ `docs/00-项目总览.md`
-- 目录规矩：`docs/3-工程/33-目录结构.md`
-- 像素管线：`docs/3-工程/48-诸侯编辑器与像素管线.md`
-- 地图渲染：`docs/3-工程/42-地块ID图与P社渲染器.md`
-- 河流：`docs/3-工程/47-河流栅格与跨河表.md`
-- 已归档（矢量时代）：`archive/2026-12-03-矢量时代/README.md`
+- 目录规矩：`docs/00-项目总览.md`
+- 像素管线：`docs/02-像素与管线.md`
+- 地图渲染：`docs/03-舆图渲染.md`
+- 数据与归属：`docs/04-数据与归属.md`
+- 已封存的历史文档：`docs/封存-2026-12/`
+- 已归档的代码：`工程/archive/2026-12-03-矢量时代/`

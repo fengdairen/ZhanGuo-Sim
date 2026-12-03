@@ -17,20 +17,20 @@
 
 **M0 已完成**：`ZhanGuo.Core` 已能脱离 Excel 计算全部公式，校验器 284 项全通过、偏差 0。
 **地图层数据已完成**：1040 城邑（30 都 / 61 城 / 949 邑）+ 54 部族，全部命名、人口已填；
-**地图数据字段/join/坑见 `docs/2-数据/28-地图数据-给Agent的字段与取用.md`；`data/map/README.md` 是数据目录入口。**
-但 `ownership.csv` 目前 1040 行 owner 全空，地图侧以 `faces.json` 的 289 个面/`borders.json` 的 claims 为准（见 `docs/3-工程/36-地图位图方案.md`）。
+**地图数据字段/join/坑见 `docs/封存-2026-12/2-数据/28-地图数据-给Agent的字段与取用.md`；`data/map/README.md` 是数据目录入口。**
+但 `ownership.csv` 目前 1040 行 owner 全空，地图侧以 `faces.json` 的 289 个面/`borders.json` 的 claims 为准（见 `docs/封存-2026-12/3-工程/36-地图位图方案.md`）。
 **Godot 舆图有两条线**：
-- `src/ZhanGuo.Game`（旧）：折线国界方案，产物已被 `docs/3-工程/41` 判死，**冻结作同机 A/B 对照**，不要再往里加功能；
-- `src/ZhanGuo.Map`（新，P 社方案）：地块号 RG8 位图 + `parcel_owners.csv` 归属表 + 距离场国界 shader。已用 **107 块**跑通烘焙→渲染：G1' IoU 1.0000、G2' 国界不落水 0.0000、G5 绝对值未达但 4/6 场景不劣于旧渲染器。见 `docs/3-工程/42-地块ID图与P社渲染器.md`。
+- `工程/src/ZhanGuo.Game`（旧）：折线国界方案，产物已被 `docs/封存-2026-12/3-工程/41` 判死，**冻结作同机 A/B 对照**，不要再往里加功能；
+- `工程/src/ZhanGuo.Map`（新，P 社方案）：地块号 RG8 位图 + `parcel_owners.csv` 归属表 + 距离场国界 shader。已用 **863 块**跑通烘焙→渲染：G1' IoU 1.0000、G2' 国界不落水 0.0000、G5 绝对值未达但 4/6 场景不劣于旧渲染器。见 `docs/03-舆图渲染.md`。
 
-**当前优先级是画地块（P0，约 2000 块）**；入口是 **诸侯编辑器 → 地块编辑器**（`dist/lords/parcel_editor.html`），
+**当前优先级是画地块（P0，约 2000 块）**；入口是 **诸侯编辑器 → 地块编辑器**（`dist/lords/parcel_editor.html`（代码在 `工程/src/ZhanGuo.Lords`）），
 画完点「重烘距离场」（`bake_parcel_dist.py`，16.7 s）即可。**像素图是真相**：`parcel_id_8192` 由编辑器写，
 `bake_parcel_id.py` 默认拒绝从 claims 重画（要重烘加 `--redraw`），边界在 shader 里由距离场+归属现算。
 数据层国策/数值界面暂缓，M1（回合推进 + 事件日志 + 回放）顺延。
 
 ## 已知风险（动手前先看）
 
-见 `docs/3-工程/32-风险与评审.md`：
+见 `docs/封存-2026-12/3-工程/32-风险与评审.md`：
 
 1. **`data/events.jsonl` 从未生成**——变更单写入链路"测过但没用过"，M1 前必须真跑一次
 2. **`ownership.csv` 与 `faces/claims` 两套归属尚未对齐**——1040 城无主，289 面有国；M1 按城算税基前必须解决
@@ -41,59 +41,53 @@
 
 ```
 /
-├── 诸侯编辑器.cmd                  新入口：像素图时代的工作台（地块编辑器；WPF + 内嵌 WebView2）
-├── 启动台.cmd                      旧入口：构建并打开本地工具台（保留到诸侯编辑器补齐功能）
-├── 备份.xlsm                       数据模板（只读参考，别改）
-├── Godot_v4.7.2-stable_mono_win64/  Godot 4.7.2 .NET 版（181 MB，不进库）
-├── assets/                         源图与 PSD（source/ 七张原图、ditu.psd，不进库）
-├── data/                           state.json + map/（城邑/部族/人口/归属/经济 + rivers/ vector/）
-├── archive/                        归档：矢量时代的编辑器与生成器（2026-12-03-矢量时代/）
-├── dist/                           产物：index.html、lords/、map-review/、water-editor/
-├── docs/                           00 入口 + 1-设计 … 6-推演记录（见 docs/README.md）
-├── materials/                      用户提供的原始材料（推演风格 / 军事设计）
-├── src/
-│   ├── ZhanGuo.Core/               纯公式（无 UI 依赖）
-│   ├── ZhanGuo.Workbench/          WPF 数据台（编辑期）
-│   ├── ZhanGuo.Verify/             校验器
-│   ├── ZhanGuo.Lords/             诸侯编辑器（WPF + WebView2；根目录 诸侯编辑器.cmd）
-│   ├── ZhanGuo.Launcher/           本地工具台（旧入口；烘焙/门禁暂时还在里面）
-│   ├── ZhanGuo.Game/               Godot 舆图·旧（折线国界，冻结对照）
-│   └── ZhanGuo.Map/                Godot 舆图·新（P 社方案：地块号+归属表+距离场）
-└── tools/
-    ├── launcher/cmd-archive/        2026-11-29 归档的旧 .cmd（不再能直接跑）
-    ├── pipeline/                   当前在用的脚本
-    ├── smoke/                      冒烟测试
-    └── legacy/                     历史脚本（不再维护）
+├── 诸侯编辑器.cmd        入口：画地块（WPF + 内嵌 WebView2）
+├── 启动台.cmd            旧入口：烘焙/门禁/归属（逐步并入诸侯编辑器）
+├── 备份.xlsm             数据模板（只读）
+├── AGENTS.md / README.md / .gitignore
+├── docs/                 现行 5 篇（00–04）+ 封存-2026-12/
+├── data/                 城邑/部族/人口/归属/经济 + water/
+├── assets/ materials/    源图与原始材料
+├── dist/                 网页产物：index.html、lords/、map-review/、water-editor/
+└── 工程/                 一切程序侧
+    ├── src/              Core / Workbench / Verify / Lords / Launcher / Game / Map
+    ├── tools/            pipeline/（在用的脚本）、smoke/、legacy/
+    ├── archive/          2026-12-03-矢量时代/（已退役的编辑器与脚本）
+    ├── third_party/nuget/  WebView2 SDK（离线源）
+    ├── Godot_v4.7.2-stable_mono_win64/
+    ├── .cache/ .nuget/   构建缓存与包缓存
+    └── v1122/            门禁报告
 ```
 
-**新增文件前先看 `docs/3-工程/33-目录结构.md`。**
+
+**新增文件前先看 `docs/00-项目总览.md`。**
 
 ## 构建与运行
 
-日常入口：双击 **`诸侯编辑器.cmd`** 做地块编辑（WPF + 内嵌 WebView2）；烘焙/门禁暂时还在 **`启动台.cmd`**（`src\ZhanGuo.Launcher`，见 `docs/3-工程/43`）。
+日常入口：双击 **`诸侯编辑器.cmd`** 做地块编辑（WPF + 内嵌 WebView2）；烘焙/门禁暂时还在 **`启动台.cmd`**（`工程\src\ZhanGuo.Launcher`，见 `docs/01-诸侯编辑器.md`）。
 下面这些是它的等价手敲版，给脚本/自动化用。
 
 构建前必须重定向 .NET 的写目录（沙箱不允许写用户目录）：
 
 ```powershell
-$env:DOTNET_CLI_HOME = "<repo>\.cache\dotnet"
-$env:NUGET_PACKAGES  = "<repo>\.nuget\packages"
+$env:DOTNET_CLI_HOME = "<repo>\工程\.cache\dotnet"
+$env:NUGET_PACKAGES  = "<repo>\工程\.nuget\packages"
 $env:DOTNET_CLI_UI_LANGUAGE = 'en'   # 中文错误信息在 GBK 控制台下会乱码
 
-dotnet build src\ZhanGuo.Workbench -c Release
-dotnet run  --project src\ZhanGuo.Verify -- <repo>    # 公式校验，exit 0 即通过
-python tools\pipeline\export_state.py                          # xlsm → JSON
+dotnet build 工程\src\ZhanGuo.Workbench -c Release
+dotnet run  --project 工程\src\ZhanGuo.Verify -- <repo>    # 公式校验，exit 0 即通过
+python 工程\tools\pipeline\export_state.py                          # xlsm → JSON
 
 # Godot 舆图·新（4.7.2 mono / .NET 10，P 社方案）
-python tools\pipeline\bake_parcel_dist.py      # 距离场 + 拾取图 + G1' 门禁（16.7 s，默认不吃矢量）
-python tools\pipeline\bake_parcel_id.py --redraw  # 只有在"要从矢量重烘 ID 图"时才跑（会覆盖编辑器的像素）
-python tools\pipeline\derive_parcel_owners.py  # 临时归属（旧 289 面回填，P0 完成后废弃）
-dotnet build src\ZhanGuo.Map -c Debug
-.\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe --path src\ZhanGuo.Map
-.\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe --headless --path src\ZhanGuo.Map -- --map-smoke
-.\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe --path src\ZhanGuo.Map -- --map-bench
-.\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe --path src\ZhanGuo.Map -- --map-shot --center=6800,3700,1.0
-# 门禁：& "<python>" v1122\03-门禁\audit_parcel_borders.py（G2'/G2c'）
+python 工程\tools\pipeline\bake_parcel_dist.py      # 距离场 + 拾取图 + G1' 门禁（16.7 s，默认不吃矢量）
+python 工程\tools\pipeline\bake_parcel_id.py --redraw  # 只有在"要从矢量重烘 ID 图"时才跑（会覆盖编辑器的像素）
+python 工程\tools\pipeline\derive_parcel_owners.py  # 临时归属（旧 289 面回填，P0 完成后废弃）
+dotnet build 工程\src\ZhanGuo.Map -c Debug
+工程\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe --path 工程\src\ZhanGuo.Map
+工程\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe --headless --path 工程\src\ZhanGuo.Map -- --map-smoke
+工程\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe --path 工程\src\ZhanGuo.Map -- --map-bench
+工程\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe --path 工程\src\ZhanGuo.Map -- --map-shot --center=6800,3700,1.0
+# 门禁：& "<python>" 工程\v1122\03-门禁\audit_parcel_borders.py（G2'/G2c'）
 ```
 
 ## 环境备注（踩过的坑）
@@ -109,12 +103,12 @@ dotnet build src\ZhanGuo.Map -c Debug
   Start-Process $exe -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
   ```
 - **NuGet 在当前网络下不可达**（SSL 认证失败）。Godot 的 `Godot.NET.Sdk` 走
-  `GodotSharp/Tools/nupkgs` 本地源（`src/ZhanGuo.Game/NuGet.config`），所以 C# 工程能离线构建；
+  `GodotSharp/Tools/nupkgs` 本地源（`工程/src/ZhanGuo.Game/NuGet.config`），所以 C# 工程能离线构建；
   WPF 发布仍只能框架依赖。
 - `dotnet new` 会因为写 `.dotnet` 哨兵文件而被沙箱拒绝；直接手写 `.csproj` 更省事。
 - **Godot 在沙箱里跑要重定向 `APPDATA`**，否则 `user://logs` 创建失败：
   ```powershell
-  $env:APPDATA = "<repo>\.cache\appdata"
+  $env:APPDATA = "<repo>\工程\.cache\appdata"
   ```
 
 ## 文档约定
@@ -150,5 +144,5 @@ dotnet build src\ZhanGuo.Map -c Debug
 - Excel 作为运行期状态
 - 先做游戏再考虑工具化
 
-理由见 `docs/4-决策/40-决策日志.md`。
+理由见 `docs/封存-2026-12/4-决策/40-决策日志.md`。
 

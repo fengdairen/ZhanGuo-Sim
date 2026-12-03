@@ -4,12 +4,12 @@ cd /d "%~dp0"
 
 rem Keep dotnet away from %USERPROFILE%: in restricted environments MSBuild cannot
 rem create its temp dir under %LOCALAPPDATA%. Everything goes into .cache instead.
-set "DOTNET_CLI_HOME=%~dp0.cache\dotnet"
-set "NUGET_PACKAGES=%~dp0.nuget\packages"
-set "TEMP=%~dp0.cache\temp"
-set "TMP=%~dp0.cache\temp"
+set "DOTNET_CLI_HOME=%~dp0工程\.cache\dotnet"
+set "NUGET_PACKAGES=%~dp0工程\.nuget\packages"
+set "TEMP=%~dp0工程\.cache\temp"
+set "TMP=%~dp0工程\.cache\temp"
 set DOTNET_CLI_UI_LANGUAGE=en
-if not exist "%~dp0.cache\temp" mkdir "%~dp0.cache\temp"
+if not exist "%~dp0工程\.cache\temp" mkdir "%~dp0工程\.cache\temp"
 
 rem Already running: only bring it to front (no kill, no rebuild).
 rem After changing code run:  %~nx0 /rebuild
@@ -18,7 +18,7 @@ if not errorlevel 1 (
   if /I not "%~1"=="/rebuild" (
     echo Launcher is already running - bringing it to front.
     echo To rebuild after code changes run:  %~nx0 /rebuild
-    start "" "src\ZhanGuo.Launcher\bin\Debug\net10.0-windows\ZhanGuo.Launcher.exe"
+    start "" "工程\src\ZhanGuo.Launcher\bin\Debug\net10.0-windows\ZhanGuo.Launcher.exe"
     exit /b 0
   )
   echo [0/2] closing running launcher...
@@ -26,8 +26,8 @@ if not errorlevel 1 (
   timeout /t 1 /nobreak >nul
 )
 
-echo [1/2] dotnet build src\ZhanGuo.Launcher -c Debug
-dotnet build src\ZhanGuo.Launcher -c Debug --nologo -v q
+echo [1/2] dotnet build 工程\src\ZhanGuo.Launcher -c Debug
+dotnet build 工程\src\ZhanGuo.Launcher -c Debug --nologo -v q
 if errorlevel 1 (
   echo.
   echo BUILD FAILED - fix the errors above, then run this file again.
@@ -38,6 +38,6 @@ if errorlevel 1 (
 )
 
 echo [2/2] starting launcher...
-start "" "src\ZhanGuo.Launcher\bin\Debug\net10.0-windows\ZhanGuo.Launcher.exe"
+start "" "工程\src\ZhanGuo.Launcher\bin\Debug\net10.0-windows\ZhanGuo.Launcher.exe"
 
 endlocal

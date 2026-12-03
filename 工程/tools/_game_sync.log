@@ -1,0 +1,7 @@
+=== Godot data sync ===
+mode: copy
+source: D:\Files\HUST_OFFLINE\ds工作站\战国演义数据台\data
+dest:   D:\Files\HUST_OFFLINE\ds工作站\战国演义数据台\src\ZhanGuo.Map\data
+files:  17
+missing: 0
+stale:   0

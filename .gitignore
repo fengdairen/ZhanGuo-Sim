@@ -20,8 +20,8 @@ tools/_*
 debug.log
 
 # ===== 构建输出 =====
-.cache/dotnet/
-.nuget/
+工程/.cache/dotnet/
+工程/.nuget/
 bin/
 obj/
 *.user
@@ -41,24 +41,24 @@ tools/**/*.log
 tools/**/*.png
 data/map/_editor/_backup/
 data/map/rivers/_archive/
-.cache/
+工程/.cache/
 
 # ===== Godot（2026-11-21 地图阅览器） =====
-# 引擎本体 181 MB，不进库；需要本机放置 Godot_v4.7.2-stable_mono_win64/
-Godot_v4.7.2-stable_mono_win64/
-src/ZhanGuo.Game/.godot/
+# 引擎本体 181 MB，不进库；需要本机放置 工程/Godot_v4.7.2-stable_mono_win64/
+工程/Godot_v4.7.2-stable_mono_win64/
+工程/src/ZhanGuo.Game/.godot/
 # 由 sync_game_data.py 生成的数据快照
-src/ZhanGuo.Game/data/
+工程/src/ZhanGuo.Game/data/
 # 由 bake_map.py 生成的 ID 图/调色板/国界（跑 构建地图位图.cmd 重建）
-src/ZhanGuo.Game/assets/map/
+工程/src/ZhanGuo.Game/assets/map/
 
 # ===== Godot（2026-11-28 P社方案新工程） =====
-src/ZhanGuo.Map/.godot/
+工程/src/ZhanGuo.Map/.godot/
 # 由 sync_game_data.py / bake_parcel_id.py 生成
-src/ZhanGuo.Map/data/
-src/ZhanGuo.Map/assets/map/
+工程/src/ZhanGuo.Map/data/
+工程/src/ZhanGuo.Map/assets/map/
 # 字体 24 MB：与旧工程共用一份，由 prepare_map_project.py 复制，不重复入库
-src/ZhanGuo.Map/assets/fonts/
+工程/src/ZhanGuo.Map/assets/fonts/
 # 由 bake_parcel_id.py 生成的一地一色图与体检报告（跑脚本重建）
 dist/map-parcels/
 .workbuddy/
@@ -69,3 +69,7 @@ __pycache__/
 # 卫星底图层：由 tools/pipeline/make_satellite_layer.py 从 assets/source/卫星.png 生成
 dist/map-review/satellite.jpg
 data/map/water/_backup/
+
+# ===== 2026-12-04 根目录整理（工程/） =====
+.cache/
+.nuget/

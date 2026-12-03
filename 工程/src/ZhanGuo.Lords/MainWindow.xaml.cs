@@ -50,9 +50,43 @@ public partial class MainWindow : Window
                 if (!ok) return;
                 OpenEditor("/map-review/water_editor.html");
             }));
-        Cards.Children.Add(Card("地块归属", "按地块刷国家与势力（现为独立网页）。", "待建", false, null));
-        Cards.Children.Add(Card("烘焙与门禁", "ID → 距离场 → 边界 → 归属，一条链跑完。", "待建", false, null));
-        Cards.Children.Add(Card("舆图", "启动 Godot 阅览器并跳到指定地块。", "待建", false, null));
+        Cards.Children.Add(Card(
+            "地块归属",
+            "按地块刷国家与势力：选国 → 左键刷、右键擦。归属表是渲染与税基的来源。",
+            "可用", true,
+            async () =>
+            {
+                var ok = await ServerHost.EnsureAsync(SetStatus);
+                if (!ok) return;
+                OpenEditor("/map-review/parcel_owners.html");
+            }));
+
+        Cards.Children.Add(Card(
+            "烘焙",
+            "距离场（画完必跑，约 17 s）+ 归属表重建。跑完重开舆图即可看到。",
+            "可用", true,
+            async () =>
+            {
+                var ok = await ServerHost.EnsureAsync(SetStatus);
+                if (!ok) return;
+                await RunAllBakes(SetStatus);
+            }));
+
+        Cards.Children.Add(Card(
+            "舆图",
+            "启动 Godot 阅览器（会自动先构建）。看地块、边界、河流的实际渲染。",
+            "可用", true,
+            async () =>
+            {
+                await Task.Run(() => MapLauncher.Launch(SetStatus));
+                SetStatus("已请求启动舆图（首次构建约 10 s）");
+            }));
+    }
+
+    private static async Task RunAllBakes(Action<string> log)
+    {
+        await ServerHost.RunBakeAsync("dist", log);
+        await ServerHost.RunBakeAsync("owners", log);
     }
 
     private Border Card(string title, string desc, string badge, bool enabled, Func<Task>? onClick)

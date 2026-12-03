@@ -2,10 +2,11 @@
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
-rem Editor shell for the pixel-era toolbox (parcel editor).
-rem Keep this file pure ASCII: a Chinese path is decoded with the console code page
-rem and turns into mojibake in cmd. We locate the project dir through a glob and
-rem take its 8.3 short name, which is always ASCII.
+rem Editor shell for the pixel-era toolbox.
+rem Keep this file pure ASCII: Chinese paths get decoded with the console code page
+rem and turn into mojibake in cmd. The project dir is found through a glob and its
+rem 8.3 short name (always ASCII).
+rem Always rebuild: a running instance locks the exe, so it is closed first.
 
 set "CODE="
 for /d %%I in ("%~dp0*") do (
@@ -28,10 +29,6 @@ if not exist "%CODE%\.cache\temp" mkdir "%CODE%\.cache\temp"
 
 tasklist /FI "IMAGENAME eq ZhanGuo.Lords.exe" 2>nul | find /I "ZhanGuo.Lords.exe" >nul
 if not errorlevel 1 (
-  if /I not "%~1"=="/rebuild" (
-    start "" "%CODE%\src\ZhanGuo.Lords\bin\Debug\net10.0-windows\ZhanGuo.Lords.exe"
-    exit /b 0
-  )
   taskkill /IM ZhanGuo.Lords.exe /F >nul 2>&1
   timeout /t 1 /nobreak >nul
 )

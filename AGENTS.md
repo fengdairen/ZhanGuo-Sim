@@ -44,7 +44,8 @@
 ├── 诸侯编辑器.cmd        唯一入口：地块/河流/归属/烘焙/舆图（WPF + 内嵌 WebView2）
 ├── 备份.xlsm             数据模板（只读）
 ├── AGENTS.md / README.md / .gitignore
-├── docs/                 现行 5 篇（00–04）+ 封存-2026-12/
+├── 策划文档/             策划数据结构与系统规则（模板 + 数据/*.md）
+├── docs/                 工程现状：5 篇（00–04）+ 封存-2026-12/
 ├── data/                 城邑/部族/人口/归属/经济 + water/
 ├── assets/ materials/    源图与原始材料
 ├── dist/                 网页产物：index.html、lords/、map-review/、water-editor/

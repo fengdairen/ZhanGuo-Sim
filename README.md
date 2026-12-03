@@ -40,6 +40,7 @@ dotnet build 工程\src\ZhanGuo.Map -c Debug
 ## 目录去哪看
 
 - 开工前：`AGENTS.md`（工作区约定）+ `docs/00-项目总览.md`
+- 写设计/数据结构：`策划文档/`（模板 + 各系统的字段表）
 - 目录规矩：`docs/00-项目总览.md`
 - 像素管线：`docs/02-像素与管线.md`
 - 地图渲染：`docs/03-舆图渲染.md`

@@ -40,8 +40,10 @@
 <canvas id="cv"></canvas>
 
 <div id="bar" class="panel">
-  <button id="tPaint" class="on" title="画笔 (B)">画笔</button>
-  <button id="tErase" title="橡皮 (E)">橡皮</button>
+  <button id="tPencil" class="on" title="铅笔 (P)：1 像素">铅笔</button>
+  <button id="tBrush" title="毛笔 (B)：可调粗细">毛笔</button>
+  <button id="tBucket" title="油漆桶 (G)：填满相连同色块">油漆桶</button>
+  <button id="tErase" title="橡皮 (E)：按粗细擦">橡皮</button>
   <button id="tPick" title="取色 (I)">取色</button>
   <button id="tSelect" title="选择 (V)：点地块查看与改名">选择</button>
   <span class="k">当前</span><span id="sw"></span><b id="curId">—</b><span id="curName" class="k"></span>
@@ -52,6 +54,9 @@
   <label style="font-size:12px;color:#6b5a44;margin-left:4px">
     <input type="checkbox" id="cbRiver"> 河流图层
   </label>
+  <span class="k" style="margin-left:6px">粗细</span>
+  <input type="range" id="rSize" min="1" max="64" value="8" style="width:90px;vertical-align:middle">
+  <b id="sizeVal" style="min-width:18px;display:inline-block">8</b>
   <span style="flex:1"></span>
   <button id="bFit" title="全图 (0)">全图</button>
 </div>
@@ -104,7 +109,7 @@
 <div id="status" class="panel">
   <span id="sPos">—</span> · <span id="sZoom">—</span> · <span id="sSave">未改</span>
 </div>
-<div id="hint" class="panel">滚轮缩放 · 右键/中键平移 · 左键画 · 1–9 快选 · V 选择 · 0 全图</div>
+<div id="hint" class="panel">铅笔 P · 毛笔 B · 油漆桶 G · 橡皮 E · [ ] 粗细 · 1–9 快选 · V 选择 · 0 全图</div>
 <div id="toast"></div>
 
 <script>
@@ -113,7 +118,7 @@ const W_CANVAS=9101, H_CANVAS=8509;
 let W=0,H=0, ids=null, water=null, names=new Map(), kinds=new Map(), terrains=new Map(), LUT=new Uint32Array(4096);
 const fullName = id => (names.get(id)||'') + (kinds.get(id)||'');
 const view={scale:0.1,tx:0,ty:0};
-let tool='paint', curId=1, selected=null;
+let tool='pencil', curId=1, selected=null, brushSize=8;
 const edits=new Map(), batch=[];
 let lastBatch=null, saveState='idle', saveRetry=0, saveTimer=null, pending=null, lastSaved='';
 let mouseWorld=null, quick=[], quickCap=9;
@@ -231,6 +236,53 @@ function syncPanel(){
 }
 function countPixels(id){
   let n=0; for(let i=0;i<ids.length;i++) if(ids[i]===id) n++;
+  return n;
+}
+
+function stampSize(){ return tool==='pencil' ? 1 : brushSize; }
+
+// 在 (cx,cy) 盖一个圆形笔头（直径 size）
+function stamp(cx,cy,v,size){
+  size=Math.max(1, size|0);
+  if(size===1){ setPixel(cx,cy,v); return; }
+  const r=size/2, r2=r*r, x0=Math.floor(cx-r+0.5), y0=Math.floor(cy-r+0.5);
+  for(let dy=0;dy<size;dy++){
+    for(let dx=0;dx<size;dx++){
+      const ox=x0+dx-cx+0.5, oy=y0+dy-cy+0.5;
+      if(ox*ox+oy*oy<=r2) setPixel(x0+dx, y0+dy, v);
+    }
+  }
+}
+
+// 油漆桶：扫描线填满 4 连通的同号区域；超过 30 万像素中止
+function floodFill(x0,y0,newId){
+  if(!ids||x0<0||y0<0||x0>=W||y0>=H) return 0;
+  const target=ids[y0*W+x0];
+  if(target===newId) return 0;
+  const cap=300000;
+  let n=0;
+  const stack=[[x0,y0]];
+  while(stack.length){
+    const [x,y]=stack.pop();
+    let i=y*W+x;
+    if(ids[i]!==target) continue;
+    let lx=x; while(lx>0 && ids[y*W+lx-1]===target) lx--;
+    let rx=x; while(rx<W-1 && ids[y*W+rx+1]===target) rx++;
+    for(let k=lx;k<=rx;k++){
+      const j=y*W+k;
+      if(ids[j]!==target) continue;
+      const old=ids[j];
+      ids[j]=newId; edits.set(j,newId); batch.push([k,y,old,newId]);
+      if(++n>cap) return -1;
+    }
+    for(const yy of [y-1,y+1]){
+      if(yy<0||yy>=H) continue;
+      for(let k=lx;k<=rx;k++){
+        if(ids[yy*W+k]===target) stack.push([k,yy]);
+      }
+    }
+  }
+  mirror(); scheduleSave();
   return n;
 }
 
@@ -355,8 +407,16 @@ cv.addEventListener('pointerdown',e=>{
     syncPanel(); draw();
     return;
   }
+  if(tool==='bucket'){
+    const hit=floodFill(x,y,curId);
+    if(hit===0) toast('这块已经是这个号了');
+    else if(hit<0) toast('区域太大，已中止（超过 30 万像素）');
+    else toast(`已填 ${hit} 像素`);
+    draw(); return;
+  }
   drag={type:'paint',lx:x,ly:y};
-  setPixel(x,y, tool==='erase'?0:curId); draw();
+  stamp(x,y, tool==='erase'?0:curId, stampSize());
+  draw();
 });
 
 cv.addEventListener('pointermove',e=>{
@@ -366,12 +426,13 @@ cv.addEventListener('pointermove',e=>{
   if(drag.type==='pan'){view.tx=drag.tx+(mx-drag.mx);view.ty=drag.ty+(my-drag.my);draw();return;}
   if(drag.type==='paint'){
     const x=Math.floor(wx),y=Math.floor(wy);
-    let cx=drag.lx,cy=drag.ly;
-    while(cx!==x||cy!==y){
-      if(cx!==x&&(cy===y||Math.abs(x-cx)>=Math.abs(y-cy))) cx+=Math.sign(x-cx);
-      else if(cy!==y) cy+=Math.sign(y-cy);
-      else cx+=Math.sign(x-cx);
-      setPixel(cx,cy, tool==='erase'?0:curId);
+    const n=Math.max(Math.abs(x-drag.lx),Math.abs(y-drag.ly));
+    const step=Math.max(1, Math.floor(stampSize()/3));
+    for(let k=1;k<=n;k+=step){
+      const t=k/Math.max(n,1);
+      const cx=Math.round(drag.lx+(x-drag.lx)*t);
+      const cy=Math.round(drag.ly+(y-drag.ly)*t);
+      stamp(cx,cy, tool==='erase'?0:curId, stampSize());
     }
     drag.lx=x;drag.ly=y;draw();
   }
@@ -386,21 +447,34 @@ addEventListener('keydown',e=>{
   if(e.key>='1'&&e.key<='9'){const id=quick[+e.key-1]; if(id) setCur(id); return;}
   if(e.key==='0'){fitAll();return;}
   const k=e.key.toLowerCase();
-  if(k==='b'){setTool('paint');}
+  if(k==='p'){setTool('pencil');}
+  if(k==='b'){setTool('brush');}
+  if(k==='g'){setTool('bucket');}
   if(k==='e'){setTool('erase');}
+  if(e.key==='['||e.key===']'){
+    brushSize=Math.max(1,Math.min(64,brushSize+(e.key===']'?1:-1)));
+    rSize.value=brushSize; sizeVal.textContent=brushSize;
+    if(tool==='pencil') setTool('brush');
+    else draw();
+  }
   if(k==='i'){setTool('pick');}
   if(k==='v'){setTool('select');}
 });
 
 function setTool(t){
   tool=t;
-  for(const [id,k] of [['tPaint','paint'],['tErase','erase'],['tPick','pick'],['tSelect','select']])
+  for(const [id,k] of [['tPencil','pencil'],['tBrush','brush'],['tBucket','bucket'],['tErase','erase'],['tPick','pick'],['tSelect','select']])
     document.getElementById(id).classList.toggle('on',t===k);
   cv.style.cursor=t==='pick'?'copy':(t==='select'?'pointer':'crosshair');
   draw();
 }
 
-document.getElementById('tPaint').onclick=()=>setTool('paint');
+document.getElementById('tPencil').onclick=()=>setTool('pencil');
+document.getElementById('tBrush').onclick=()=>setTool('brush');
+document.getElementById('tBucket').onclick=()=>setTool('bucket');
+const rSize=document.getElementById('rSize'), sizeVal=document.getElementById('sizeVal');
+rSize.oninput=()=>{ brushSize=+rSize.value; sizeVal.textContent=brushSize; if(tool==='pencil') setTool('brush'); };
+document.getElementById('tErase').onclick=()=>setTool('erase');
 document.getElementById('tErase').onclick=()=>setTool('erase');
 document.getElementById('tPick').onclick=()=>setTool('pick');
 document.getElementById('tSelect').onclick=()=>setTool('select');

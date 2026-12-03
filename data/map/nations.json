@@ -74,7 +74,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwggx82f",
+   "id": "ni",
    "name": "倪",
    "state": "小邾国",
    "color": "#f39c12",
@@ -82,7 +82,7 @@
    "subtag": "小邾国"
   },
   {
-   "id": "Nmwgh2pyv",
+   "id": "zou",
    "name": "邹",
    "state": "邾国",
    "color": "#5d6d7e",
@@ -90,7 +90,7 @@
    "subtag": "邾国"
   },
   {
-   "id": "Nmwghcjnd",
+   "id": "cao",
    "name": "曹",
    "state": "",
    "color": "#a04000",
@@ -98,7 +98,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwghnazm",
+   "id": "xiao",
    "name": "萧",
    "state": "",
    "color": "#1abc9c",
@@ -106,7 +106,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwgittbm",
+   "id": "chen",
    "name": "陈",
    "state": "",
    "color": "#5878b6",
@@ -114,7 +114,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwgivw3v",
+   "id": "cai",
    "name": "蔡",
    "state": "",
    "color": "#e67e22",
@@ -122,7 +122,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwhhspsh",
+   "id": "wey",
    "name": "卫",
    "state": "",
    "color": "#c0392b",
@@ -130,7 +130,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwhy671k",
+   "id": "sui",
    "name": "随",
    "state": "",
    "color": "#27ae60",
@@ -138,7 +138,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwhyj00u",
+   "id": "zheng",
    "name": "郑",
    "state": "",
    "color": "#27ae60",
@@ -146,7 +146,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwhykavk",
+   "id": "jin",
    "name": "晋",
    "state": "",
    "color": "#9e3d3d",
@@ -154,7 +154,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwhykdzo",
+   "id": "zhou",
    "name": "周",
    "state": "",
    "color": "#d35400",
@@ -162,7 +162,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwhz55s1",
+   "id": "zhongshan",
    "name": "中山",
    "state": "",
    "color": "#1b1d1c",
@@ -170,7 +170,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwhzf95r",
+   "id": "yan",
    "name": "燕",
    "state": "偃",
    "color": "#2c3e50",
@@ -178,7 +178,7 @@
    "subtag": "偃"
   },
   {
-   "id": "Nmwhzm9ir",
+   "id": "beiba",
    "name": "巴",
    "state": "北巴",
    "color": "#c2185b",
@@ -186,7 +186,7 @@
    "subtag": "北巴"
   },
   {
-   "id": "Nmwhzme9f",
+   "id": "nanba",
    "name": "巴",
    "state": "南巴",
    "color": "#7f8c8d",
@@ -194,7 +194,7 @@
    "subtag": "南巴"
   },
   {
-   "id": "Nmwhzml1j",
+   "id": "shu",
    "name": "蜀",
    "state": "",
    "color": "#f39c12",
@@ -202,7 +202,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwhznkpx",
+   "id": "ju",
    "name": "苴",
    "state": "",
    "color": "#3782d2",
@@ -210,7 +210,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwhzyvh2",
+   "id": "yiqu",
    "name": "义渠",
    "state": "",
    "color": "#a04000",
@@ -218,7 +218,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwhzz0ca",
+   "id": "wushi",
    "name": "乌氏",
    "state": "",
    "color": "#1abc9c",
@@ -226,7 +226,7 @@
    "subtag": ""
   },
   {
-   "id": "Nmwi007ow",
+   "id": "dali",
    "name": "大荔戎",
    "state": "",
    "color": "#f6e1fe",

@@ -2,7 +2,7 @@
  "version": 1,
  "factions": [
   {
-   "id": "f001hq7",
+   "id": "tian",
    "name": "田氏",
    "nation": "qi",
    "tribute": 0.3,
@@ -12,7 +12,7 @@
    "lcolor": "#e1ed26"
   },
   {
-   "id": "f00249r",
+   "id": "judu",
    "name": "莒都大夫",
    "nation": "qi",
    "tribute": 0.3,
@@ -22,7 +22,7 @@
    "lcolor": "#2a4b06"
   },
   {
-   "id": "f003kj1",
+   "id": "bao",
    "name": "鲍氏",
    "nation": "qi",
    "tribute": 0.3,
@@ -32,7 +32,7 @@
    "lcolor": "#39ed26"
   },
   {
-   "id": "f0041e2",
+   "id": "gaotang",
    "name": "高唐大夫",
    "nation": "qi",
    "tribute": 0.3,
@@ -42,7 +42,7 @@
    "lcolor": "#064b1d"
   },
   {
-   "id": "f005sc1",
+   "id": "shanfu",
    "name": "单父大夫",
    "nation": "qi",
    "tribute": 0.3,
@@ -52,7 +52,7 @@
    "lcolor": "#26edba"
   },
   {
-   "id": "f006lbs",
+   "id": "pinglu",
    "name": "平陆大夫",
    "nation": "qi",
    "tribute": 0.3,
@@ -62,7 +62,7 @@
    "lcolor": "#06404b"
   },
   {
-   "id": "f007aqv",
+   "id": "shusun",
    "name": "叔孙氏",
    "nation": "qi",
    "tribute": 0.3,
@@ -72,7 +72,7 @@
    "lcolor": "#2679ed"
   },
   {
-   "id": "f008g7e",
+   "id": "ayi",
    "name": "阿邑大夫",
    "nation": "qi",
    "tribute": 0.3,
@@ -82,7 +82,7 @@
    "lcolor": "#06064b"
   },
   {
-   "id": "f009kly",
+   "id": "hejian",
    "name": "河间大夫",
    "nation": "qi",
    "tribute": 0.3,
@@ -92,7 +92,7 @@
    "lcolor": "#7a26ed"
   },
   {
-   "id": "f010jes",
+   "id": "huang",
    "name": "戴族皇氏",
    "nation": "song",
    "tribute": 0.3,
@@ -102,7 +102,7 @@
    "lcolor": "#ecbdfa"
   },
   {
-   "id": "f011t16",
+   "id": "yueshi",
    "name": "戴族乐氏",
    "nation": "song",
    "tribute": 0.3,
@@ -112,7 +112,7 @@
    "color": "#cccccc"
   },
   {
-   "id": "f012szt",
+   "id": "ling",
    "name": "文族灵氏",
    "nation": "song",
    "tribute": 0.3,

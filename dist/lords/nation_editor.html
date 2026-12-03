@@ -129,7 +129,7 @@ function renderList(){
       row.className='row'+(cur&&cur.id===n.id?' on':'');
       row.innerHTML=`<span class="sw" style="background:${n.color||'#999'}"></span>
         <span class="tag">${n.tag||n.name||''}</span>
-        <span class="sub">${n.subtag||n.state||''}</span>`;
+        <span class="sub">${n.subtag||n.state||''} · ${n.id||''}</span>`;
       row.onclick=()=>select(n.id);
       box.appendChild(row);
     });

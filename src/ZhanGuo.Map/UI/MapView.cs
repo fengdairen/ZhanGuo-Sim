@@ -186,20 +186,64 @@ public partial class MapView : Control
         // 三通道：R 地块线、G 国界(细)、B 国界(远看加宽)。HOI4 规则：省界随缩放淡出，国界一直在。
         uniform sampler2D border_mask : filter_linear, repeat_disable;
         uniform sampler2D border_color_tex : filter_linear, repeat_disable;
+        // P 社式：不烘边界位图，直接在 shader 里用"地块距离场 + 归属"算线（dist_borders=1 时启用）
+        uniform sampler2D parcel_map : filter_nearest, repeat_disable;
+        uniform sampler2D parcel_dist : filter_linear, repeat_disable;
+        uniform sampler2D owners : filter_nearest, repeat_disable;
+        uniform vec2 map_size = vec2(8192.0, 7659.0);
+        uniform float texel_world = 1.1109;
+        uniform float zoom = 1.0;
+        uniform float dist_borders = 0.0;
+        uniform float width_px = 2.8;
+        uniform float internal_width_px = 1.2;
         uniform float internal_vis = 1.0;
         uniform float national_vis = 1.0;
         uniform float national_wide = 0.0;
         uniform vec3 border_color = vec3(0.20, 0.15, 0.10);
 
+        int pid_at(vec2 uv) {
+            vec4 c = texture(parcel_map, uv);
+            return int(c.r * 255.0 + 0.5) + int(c.g * 255.0 + 0.5) * 256;
+        }
+        int nat_of(int p) {
+            if (p <= 0) return -1;
+            return int(texture(owners, vec2((float(p) + 0.5) / 4096.0, 0.5)).r * 255.0 + 0.5);
+        }
+
         void fragment() {
-            vec3 m = texture(border_mask, UV).rgb;
-            // 国界 = 细核心 + 宽晕边；晕边永远在，核心随缩放淡出（远看只剩晕带）
-            float a = m.r * internal_vis + m.g * national_vis + m.b * national_wide * 0.85;
-            if (a <= 0.004) discard;
-            // 国界颜色：两侧国色各半再压暗；没有颜色图时退回墨色
-            vec3 col = texture(border_color_tex, UV).rgb;
-            if (col.r + col.g + col.b < 0.02) col = border_color;
-            COLOR = vec4(col, a);
+            // COL / ALPHA：两条路径各自算，最后统一 discard（Godot 的 fragment 里不能 return）
+            vec3 col = vec3(0.0);
+            float alpha = 0.0;
+
+            if (dist_borders > 0.5) {
+                // P 社式：距最近地块边界的距离（世界 px），线宽按屏幕像素
+                float r = texture(parcel_dist, UV).r;
+                float d = 32.0 * r * r * texel_world;
+                vec2 px = 1.0 / map_size;
+                int p0 = pid_at(UV);
+                int p1 = 0;
+                int q = pid_at(UV - vec2(2.0 * px.x, 0.0)); if (q != p0) p1 = q;
+                if (p1 == 0) { q = pid_at(UV + vec2(2.0 * px.x, 0.0)); if (q != p0) p1 = q; }
+                if (p1 == 0) { q = pid_at(UV - vec2(0.0, 2.0 * px.y)); if (q != p0) p1 = q; }
+                if (p1 == 0) { q = pid_at(UV + vec2(0.0, 2.0 * px.y)); if (q != p0) p1 = q; }
+                int n0 = nat_of(p0);
+                int n1 = nat_of(p1);
+                bool national = (n0 != n1) && n0 >= 0 && n1 >= 0 && (n0 > 0 || n1 > 0);
+                float halfw = (national ? width_px : internal_width_px) * 0.5 / max(zoom, 0.02);
+                float aa = max(0.7 / max(zoom, 0.02), texel_world * 0.6);
+                alpha = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
+                col = texture(border_color_tex, UV).rgb;
+                if (col.r + col.g + col.b < 0.02) col = border_color;
+                alpha *= (national ? national_vis : internal_vis);
+            } else {
+                vec3 m = texture(border_mask, UV).rgb;
+                alpha = m.r * internal_vis + m.g * national_vis + m.b * national_wide * 0.85;
+                col = texture(border_color_tex, UV).rgb;
+                if (col.r + col.g + col.b < 0.02) col = border_color;
+            }
+
+            if (alpha <= 0.004) discard;
+            COLOR = vec4(col, alpha);
         }
         """;
 
@@ -210,6 +254,8 @@ public partial class MapView : Control
     private readonly Sprite2D _fill;
     /// <summary>false 时退回矢量河（A/B 对照用：--vector-rivers）。</summary>
     public static bool UsePixelRivers = true;
+    /// <summary>true 时边界不走烘焙掩码，直接用距离场+归属在 shader 里算（P 社式；--dist-borders）。</summary>
+    public static bool UseDistBorders = false;
     private Sprite2D? _riverPixels;
     private ShaderMaterial? _riverPixelMat;
     private bool _showPixelRivers = true;
@@ -453,6 +499,9 @@ public partial class MapView : Control
         _borderMat.SetShaderParameter("internal_alpha", _internalAlpha);
         _borderMat.SetShaderParameter("border_mask", _data.LoadBorderMaskTexture());
         _borderMat.SetShaderParameter("border_color_tex", _data.LoadBorderColorTexture());
+        _borderMat.SetShaderParameter("owners", ownersTexture);
+        _borderMat.SetShaderParameter("map_size", new Vector2(parcelTexture.GetWidth(), parcelTexture.GetHeight()));
+        _borderMat.SetShaderParameter("dist_borders", UseDistBorders ? 1f : 0f);
         _borderMat.SetShaderParameter("selected_nation", -1);
         _borderMat.SetShaderParameter("zoom", 1.0f);
 

@@ -72,6 +72,7 @@ public partial class MapViewerRoot : Control
             }
 
             if (Array.Exists(args, a => a == "--vector-rivers")) UI.MapView.UsePixelRivers = false;
+    if (Array.Exists(args, a => a == "--dist-borders")) UI.MapView.UseDistBorders = true;
     if (Array.Exists(args, a => a == "--no-fill")) view.DebugHideFill();
         if (Array.Exists(args, a => a == "--no-silk")) view.DebugHideSilk();
         if (Array.Exists(args, a => a == "--faction")) view.SetFactionMode(true);

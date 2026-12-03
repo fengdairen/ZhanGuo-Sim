@@ -177,9 +177,9 @@ public static class Actions
             new(GroupDocs, "打开仓库根目录", repo, new[] { new Step(StepMode.OpenFolder, repo) }),
             new(GroupDocs, "git 状态", "改动/未跟踪文件。", new[] { new Step(StepMode.Capture, "git", new[] { "status", "--short" }) }),
             new(GroupDocs, "修复浏览器关联（UAC）", "本机 http 关联指向已删除的 Firefox；这个脚本把 ProgId 指回 Edge。可还原。",
-                new[] { new Step(StepMode.RunElevated, Path.Combine(repo, "修复浏览器关联.cmd")) }),
+                new[] { new Step(StepMode.RunElevated, Path.Combine(repo, "工程/tools/support/修复浏览器关联.cmd")) }),
             new(GroupDocs, "还原浏览器关联（UAC）", "删除上一步创建的 per-user ProgId。",
-                new[] { new Step(StepMode.RunElevated, Path.Combine(repo, "修正浏览器关联-还原.cmd")) }),
+                new[] { new Step(StepMode.RunElevated, Path.Combine(repo, "工程/tools/support/修正浏览器关联-还原.cmd")) }),
         };
         return list;
     }

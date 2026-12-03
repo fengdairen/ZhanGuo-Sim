@@ -32,7 +32,7 @@ public partial class EditorWindow : Window
         try
         {
             // 用户数据目录放在仓库 .cache/ 下：不写系统目录，也方便清理
-            var dataDir = Path.Combine(_repo, ".cache", "webview2");
+            var dataDir = Path.Combine(_repo, "工程", ".cache", "webview2");
             Directory.CreateDirectory(dataDir);
             var env = await CoreWebView2Environment.CreateAsync(null, dataDir);
             await Web.EnsureCoreWebView2Async(env);

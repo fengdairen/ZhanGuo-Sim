@@ -23,7 +23,7 @@ public partial class App : Application
                 $"web={ServerHost.BaseUrl}",
                 $"webRunning={ServerHost.Ping()}",
             };
-            var outFile = Path.Combine(repo, ".cache", "lords_selftest.txt");
+            var outFile = Path.Combine(repo, "工程", ".cache", "lords_selftest.txt");
             Directory.CreateDirectory(Path.GetDirectoryName(outFile)!);
             File.WriteAllLines(outFile, lines);
             Shutdown(0);

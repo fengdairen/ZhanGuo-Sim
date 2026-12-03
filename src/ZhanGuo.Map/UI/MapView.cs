@@ -190,6 +190,7 @@ public partial class MapView : Control
         uniform sampler2D parcel_map : filter_nearest, repeat_disable;
         uniform sampler2D parcel_dist : filter_linear, repeat_disable;
         uniform sampler2D owners : filter_nearest, repeat_disable;
+        uniform sampler2D palette : filter_nearest, repeat_disable;
         uniform vec2 map_size = vec2(8192.0, 7659.0);
         uniform float texel_world = 1.1109;
         uniform float zoom = 1.0;
@@ -205,6 +206,18 @@ public partial class MapView : Control
             vec4 c = texture(parcel_map, uv);
             return int(c.r * 255.0 + 0.5) + int(c.g * 255.0 + 0.5) * 256;
         }
+        vec3 nat_color(int n) {
+            if (n <= 0) return vec3(0.0);
+            return texture(palette, vec2((float(n) + 0.5) / 256.0, 0.5)).rgb;
+        }
+        // 国界色 = 两侧国色各半再压暗（P 社：颜色由归属算，不烘纹理）
+        vec3 border_color_for(int n0, int n1) {
+            if (n0 <= 0 || n1 <= 0) return border_color;
+            vec3 c = mix(nat_color(n0), nat_color(n1), 0.5) * 0.72;
+            if (c.r + c.g + c.b < 0.04) return border_color;
+            return c;
+        }
+
         int nat_of(int p) {
             if (p <= 0) return -1;
             return int(texture(owners, vec2((float(p) + 0.5) / 4096.0, 0.5)).r * 255.0 + 0.5);
@@ -231,10 +244,17 @@ public partial class MapView : Control
                 bool national = (n0 != n1) && n0 >= 0 && n1 >= 0 && (n0 > 0 || n1 > 0);
                 float halfw = (national ? width_px : internal_width_px) * 0.5 / max(zoom, 0.02);
                 float aa = max(0.7 / max(zoom, 0.02), texel_world * 0.6);
-                alpha = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
-                col = texture(border_color_tex, UV).rgb;
-                if (col.r + col.g + col.b < 0.02) col = border_color;
-                alpha *= (national ? national_vis : internal_vis);
+                float core = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
+                // 远看国界要有一圈淡晕（原来靠掩码的 B 通道）
+                float halo = 0.0;
+                if (national) {
+                    float wide = halfw * 2.2;
+                    float halo_amt = smoothstep(0.55, 0.18, zoom) * 0.34;   // 只在拉远时加晕
+                    halo = (1.0 - smoothstep(wide - aa * 2.0, wide + aa * 2.0, d)) * halo_amt;
+                }
+                float a_core = core * (national ? 0.92 : 0.55);
+                alpha = max(a_core, halo) * (national ? national_vis : internal_vis);
+                col = national ? border_color_for(n0, n1) : border_color;
             } else {
                 vec3 m = texture(border_mask, UV).rgb;
                 alpha = m.r * internal_vis + m.g * national_vis + m.b * national_wide * 0.85;
@@ -255,7 +275,7 @@ public partial class MapView : Control
     /// <summary>false 时退回矢量河（A/B 对照用：--vector-rivers）。</summary>
     public static bool UsePixelRivers = true;
     /// <summary>true 时边界不走烘焙掩码，直接用距离场+归属在 shader 里算（P 社式；--dist-borders）。</summary>
-    public static bool UseDistBorders = false;
+    public static bool UseDistBorders = true;   // P 社式默认；--mask-borders 退回烘好的掩码
     private Sprite2D? _riverPixels;
     private ShaderMaterial? _riverPixelMat;
     private bool _showPixelRivers = true;
@@ -497,8 +517,18 @@ public partial class MapView : Control
         _borderMat.SetShaderParameter("texel_world", _data.Meta.TexelWorld);
         _borderMat.SetShaderParameter("width_px", 2.8f);
         _borderMat.SetShaderParameter("internal_alpha", _internalAlpha);
-        _borderMat.SetShaderParameter("border_mask", _data.LoadBorderMaskTexture());
-        _borderMat.SetShaderParameter("border_color_tex", _data.LoadBorderColorTexture());
+        _borderMat.SetShaderParameter("palette", _paletteTexture);
+        if (UseDistBorders)
+        {
+            // P 社式：边界全部由 距离场 + 归属 现算，不再需要烘出来的掩码/颜色图（省 ~140 MB 显存）
+            _borderMat.SetShaderParameter("border_mask", MakeWhiteTexture());
+            _borderMat.SetShaderParameter("border_color_tex", MakeWhiteTexture());
+        }
+        else
+        {
+            _borderMat.SetShaderParameter("border_mask", _data.LoadBorderMaskTexture());
+            _borderMat.SetShaderParameter("border_color_tex", _data.LoadBorderColorTexture());
+        }
         _borderMat.SetShaderParameter("owners", ownersTexture);
         _borderMat.SetShaderParameter("map_size", new Vector2(parcelTexture.GetWidth(), parcelTexture.GetHeight()));
         _borderMat.SetShaderParameter("dist_borders", UseDistBorders ? 1f : 0f);
@@ -698,8 +728,10 @@ public partial class MapView : Control
         _borderMat.SetShaderParameter("internal_vis", _showInternal ? innerVis : 0f);
         _borderMat.SetShaderParameter("national_vis", 1.0f);
         _borderMat.SetShaderParameter("national_wide", 1f);
-        _borderMat.SetShaderParameter("internal_width_px", Mathf.Lerp(0.8f, 1.6f, lod));
-        _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride : Mathf.Lerp(2.2f, 2.8f, lod));
+        _borderMat.SetShaderParameter("internal_width_px",
+            UseDistBorders ? Mathf.Lerp(0.85f, 1.0f, lod) : Mathf.Lerp(0.8f, 1.6f, lod));
+        _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride
+            : (UseDistBorders ? Mathf.Lerp(1.35f, 1.6f, lod) : Mathf.Lerp(2.2f, 2.8f, lod)));
 
         if (_hatch != null)
         {

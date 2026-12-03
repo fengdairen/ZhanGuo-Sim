@@ -28,6 +28,10 @@ public partial class MapViewerRoot : Control
                 return;
             }
 
+            // 开关必须在构造 MapView 之前设：它们决定导入期加载哪些纹理
+            if (Array.Exists(args, a => a == "--vector-rivers")) UI.MapView.UsePixelRivers = false;
+            if (Array.Exists(args, a => a == "--mask-borders")) UI.MapView.UseDistBorders = false;
+
             var view = new MapView(data);
 
             // 2× 超采样：SubViewport 用 2 倍像素尺寸 + 画布变换 ×2，
@@ -71,9 +75,7 @@ public partial class MapViewerRoot : Control
                 AddChild(tex);
             }
 
-            if (Array.Exists(args, a => a == "--vector-rivers")) UI.MapView.UsePixelRivers = false;
-    if (Array.Exists(args, a => a == "--dist-borders")) UI.MapView.UseDistBorders = true;
-    if (Array.Exists(args, a => a == "--no-fill")) view.DebugHideFill();
+            if (Array.Exists(args, a => a == "--no-fill")) view.DebugHideFill();
         if (Array.Exists(args, a => a == "--no-silk")) view.DebugHideSilk();
         if (Array.Exists(args, a => a == "--faction")) view.SetFactionMode(true);
         if (Array.Exists(args, a => a == "--parcels"))

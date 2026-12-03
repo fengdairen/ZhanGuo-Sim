@@ -191,3 +191,24 @@ Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64.exe --path src\Zha
 | [src/ZhanGuo.Map/UI/MapWaterLayers.cs](../../src/ZhanGuo.Map/UI/MapWaterLayers.cs) | 海/湖/河/海岸静态网格 + 描线材质（旧工程已验证） |
 | [src/ZhanGuo.Map/UI/MapFrameLayer.cs](../../src/ZhanGuo.Map/UI/MapFrameLayer.cs) | 装裱/做旧（含四角角度修复） |
 | [src/ZhanGuo.Map/MapViewerRoot.cs](../../src/ZhanGuo.Map/MapViewerRoot.cs) | `--map-smoke/--map-shot/--map-bench/--center/--select/--locate/--parcels` |
+
+
+## 附：边界改为运行时计算（2026-12-03）
+
+按 P 社 的做法，边界不再读烘出来的 `parcel_border_mask` / `border_color`，而是在边界 shader 里现算：
+
+- 距离：`parcel_dist`（到最近地块边界的距离，世界 px）；
+- 归谁：`parcel_map` 取两侧地块号 → `owners` 取国家 → `palette` 取国色；
+- 线宽按屏幕像素（`width_px / zoom`），国界带一圈只在拉远时出现的淡晕；
+- 国界颜色 = 两侧国色各半再压暗（不再有 `border_color_tex`）。
+
+实测（1.00x，同一视角）：
+
+| 版本 | FPS | 帧 | VRAM | Draw |
+|---|---:|---:|---:|---:|
+| 烘好的掩码 | 187 | 10.80 ms | 1198 MB | 597 |
+| 运行时计算 | 178 | 5.43 ms | **600 MB** | 597 |
+
+显存少一半，是因为 12288 宽的掩码与颜色图不再加载。`--mask-borders` 可退回旧路径做对照。
+
+对比图：`img/border-dist-default.png`（左旧右新）。

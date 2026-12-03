@@ -157,32 +157,6 @@ def atomic_write(path: Path, text: str):
 
 
 PIPE = ROOT / "tools" / "pipeline"
-SOURCES = [ROOT / "data" / "map" / "rivers" / "river_segments.json",
-           ROOT / "data" / "map" / "borders.json",
-           ROOT / "data" / "map" / "nodes.csv",
-           ROOT / "data" / "map" / "regions.csv",
-           ROOT / "data" / "map" / "ownership.csv",
-           ROOT / "data" / "map" / "state.json"]
-_rebuild_lock = threading.Lock()
-_last_build = [0.0]
-
-
-def sources_stamp():
-    """所有源文件的最新 mtime（毫秒）。"""
-    newest = 0.0
-    for p in SOURCES:
-        try:
-            newest = max(newest, p.stat().st_mtime)
-        except OSError:
-            pass
-    return newest
-
-
-def ensure_fresh():
-    """矢量舆图链路已归档（dist/map-vector 移入 archive/），不再按需重建。"""
-    return False
-
-
 def backup_once_per_minute():
     """同一个分钟内的多次保存只留一份备份，避免刷屏。"""
     now = time.time()

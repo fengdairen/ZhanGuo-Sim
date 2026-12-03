@@ -5,175 +5,233 @@
    "id": "lu",
    "name": "鲁",
    "state": "姬姓鲁国",
-   "color": "#c0392b"
+   "color": "#c0392b",
+   "tag": "鲁",
+   "subtag": "姬姓鲁国"
   },
   {
    "id": "qi",
    "name": "齐",
    "state": "姜氏齐国",
-   "color": "#a2ad00"
+   "color": "#a2ad00",
+   "tag": "齐",
+   "subtag": "姜氏齐国"
   },
   {
    "id": "song",
    "name": "宋",
    "state": "宋氏宋国",
-   "color": "#f5d1ff"
+   "color": "#f5d1ff",
+   "tag": "宋",
+   "subtag": "宋氏宋国"
   },
   {
    "id": "wei",
    "name": "魏",
    "state": "",
-   "color": "#8e44ad"
+   "color": "#8e44ad",
+   "tag": "魏",
+   "subtag": ""
   },
   {
    "id": "han",
    "name": "韩",
    "state": "",
-   "color": "#000cb3"
+   "color": "#000cb3",
+   "tag": "韩",
+   "subtag": ""
   },
   {
    "id": "zhao",
    "name": "赵",
    "state": "",
-   "color": "#16a085"
+   "color": "#16a085",
+   "tag": "赵",
+   "subtag": ""
   },
   {
    "id": "qin",
    "name": "秦",
    "state": "",
-   "color": "#2c3e50"
+   "color": "#2c3e50",
+   "tag": "秦",
+   "subtag": ""
   },
   {
    "id": "yue",
    "name": "越",
    "state": "",
-   "color": "#2ad4fe"
+   "color": "#2ad4fe",
+   "tag": "越",
+   "subtag": ""
   },
   {
    "id": "chu",
    "name": "楚",
    "state": "",
-   "color": "#570000"
+   "color": "#570000",
+   "tag": "楚",
+   "subtag": ""
   },
   {
    "id": "Nmwggx82f",
    "name": "倪",
    "state": "小邾国",
-   "color": "#f39c12"
+   "color": "#f39c12",
+   "tag": "倪",
+   "subtag": "小邾国"
   },
   {
    "id": "Nmwgh2pyv",
    "name": "邹",
    "state": "邾国",
-   "color": "#5d6d7e"
+   "color": "#5d6d7e",
+   "tag": "邹",
+   "subtag": "邾国"
   },
   {
    "id": "Nmwghcjnd",
    "name": "曹",
    "state": "",
-   "color": "#a04000"
+   "color": "#a04000",
+   "tag": "曹",
+   "subtag": ""
   },
   {
    "id": "Nmwghnazm",
    "name": "萧",
    "state": "",
-   "color": "#1abc9c"
+   "color": "#1abc9c",
+   "tag": "萧",
+   "subtag": ""
   },
   {
    "id": "Nmwgittbm",
    "name": "陈",
    "state": "",
-   "color": "#5878b6"
+   "color": "#5878b6",
+   "tag": "陈",
+   "subtag": ""
   },
   {
    "id": "Nmwgivw3v",
    "name": "蔡",
    "state": "",
-   "color": "#e67e22"
+   "color": "#e67e22",
+   "tag": "蔡",
+   "subtag": ""
   },
   {
    "id": "Nmwhhspsh",
    "name": "卫",
    "state": "",
-   "color": "#c0392b"
+   "color": "#c0392b",
+   "tag": "卫",
+   "subtag": ""
   },
   {
    "id": "Nmwhy671k",
    "name": "随",
    "state": "",
-   "color": "#27ae60"
+   "color": "#27ae60",
+   "tag": "随",
+   "subtag": ""
   },
   {
    "id": "Nmwhyj00u",
    "name": "郑",
    "state": "",
-   "color": "#27ae60"
+   "color": "#27ae60",
+   "tag": "郑",
+   "subtag": ""
   },
   {
    "id": "Nmwhykavk",
    "name": "晋",
    "state": "",
-   "color": "#9e3d3d"
+   "color": "#9e3d3d",
+   "tag": "晋",
+   "subtag": ""
   },
   {
    "id": "Nmwhykdzo",
    "name": "周",
    "state": "",
-   "color": "#d35400"
+   "color": "#d35400",
+   "tag": "周",
+   "subtag": ""
   },
   {
    "id": "Nmwhz55s1",
    "name": "中山",
    "state": "",
-   "color": "#1b1d1c"
+   "color": "#1b1d1c",
+   "tag": "中山",
+   "subtag": ""
   },
   {
    "id": "Nmwhzf95r",
    "name": "燕",
    "state": "偃",
-   "color": "#2c3e50"
+   "color": "#2c3e50",
+   "tag": "燕",
+   "subtag": "偃"
   },
   {
    "id": "Nmwhzm9ir",
    "name": "巴",
    "state": "北巴",
-   "color": "#c2185b"
+   "color": "#c2185b",
+   "tag": "巴",
+   "subtag": "北巴"
   },
   {
    "id": "Nmwhzme9f",
    "name": "巴",
    "state": "南巴",
-   "color": "#7f8c8d"
+   "color": "#7f8c8d",
+   "tag": "巴",
+   "subtag": "南巴"
   },
   {
    "id": "Nmwhzml1j",
    "name": "蜀",
    "state": "",
-   "color": "#f39c12"
+   "color": "#f39c12",
+   "tag": "蜀",
+   "subtag": ""
   },
   {
    "id": "Nmwhznkpx",
    "name": "苴",
    "state": "",
-   "color": "#3782d2"
+   "color": "#3782d2",
+   "tag": "苴",
+   "subtag": ""
   },
   {
    "id": "Nmwhzyvh2",
    "name": "义渠",
    "state": "",
-   "color": "#a04000"
+   "color": "#a04000",
+   "tag": "义渠",
+   "subtag": ""
   },
   {
    "id": "Nmwhzz0ca",
    "name": "乌氏",
    "state": "",
-   "color": "#1abc9c"
+   "color": "#1abc9c",
+   "tag": "乌氏",
+   "subtag": ""
   },
   {
    "id": "Nmwi007ow",
    "name": "大荔戎",
    "state": "",
-   "color": "#f6e1fe"
+   "color": "#f6e1fe",
+   "tag": "大荔戎",
+   "subtag": ""
   }
  ]
 }

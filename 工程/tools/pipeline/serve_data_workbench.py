@@ -317,6 +317,20 @@ class Handler(SimpleHTTPRequestHandler):
                                  {"X-W": ids.shape[1], "X-H": ids.shape[0], "X-DTYPE": "u16le"})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/nation/list"):
+            try:
+                doc = json.loads(NATIONS.read_text(encoding="utf-8-sig"))
+                fac = json.loads(FACTIONS.read_text(encoding="utf-8-sig")) if FACTIONS.exists() else {"factions": []}
+                for n in doc.get("nations", []):
+                    n.setdefault("tag", n.get("name", ""))
+                    n.setdefault("subtag", n.get("state", ""))
+                for f in fac.get("factions", []):
+                    f.setdefault("ltag", f.get("name", ""))
+                    f.setdefault("subltag", f.get("state", ""))
+                    f.setdefault("lcolor", f.get("color", ""))
+                return self._json({"nations": doc.get("nations", []), "factions": fac.get("factions", [])})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/bake/run"):
             try:
                 import time as _t
@@ -345,7 +359,8 @@ class Handler(SimpleHTTPRequestHandler):
                             out["parcels"].append({"id": int(pid), "key": c.get("id"),
                                                    "name": c.get("name") or "",
                                                    "kind": c.get("kind") or "",
-                                                   "terrain": c.get("terrain") or "plain"})
+                                                   "terrain": c.get("terrain") or "settlement",
+                                                   "settlement": c.get("settlement") or ""})
                         except ValueError:
                             continue
                 return self._json(out)
@@ -558,6 +573,44 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": True, "running": True})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/nation/save"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                nations = data.get("nations")
+                if not isinstance(nations, list):
+                    return self._json({"error": "nations 必须是数组"}, 400)
+                for it in nations:
+                    it["name"] = it.get("tag") or it.get("name", "")
+                    it["state"] = it.get("subtag") or it.get("state", "")
+                doc = {"version": 1, "nations": nations}
+                PARCEL_BAK.mkdir(parents=True, exist_ok=True)
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                if NATIONS.exists():
+                    (PARCEL_BAK / f"nations-{stamp}.json").write_bytes(NATIONS.read_bytes())
+                atomic_write(NATIONS, json.dumps(doc, ensure_ascii=False, indent=1))
+                return self._json({"ok": True, "count": len(nations)})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/faction/save"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                factions = data.get("factions")
+                if not isinstance(factions, list):
+                    return self._json({"error": "factions 必须是数组"}, 400)
+                for it in factions:
+                    it["name"] = it.get("ltag") or it.get("name", "")
+                    it["color"] = it.get("lcolor") or it.get("color", "#cccccc")
+                doc = {"version": 1, "factions": factions}
+                PARCEL_BAK.mkdir(parents=True, exist_ok=True)
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                if FACTIONS.exists():
+                    (PARCEL_BAK / f"factions-{stamp}.json").write_bytes(FACTIONS.read_bytes())
+                atomic_write(FACTIONS, json.dumps(doc, ensure_ascii=False, indent=1))
+                return self._json({"ok": True, "count": len(factions)})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/bake/run"):
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -594,7 +647,8 @@ class Handler(SimpleHTTPRequestHandler):
                 vid = int(data.get("id") or 0)
                 name = (data.get("name") or "").strip()[:24]
                 kind = (data.get("kind") or "").strip()[:2]
-                terrain = (data.get("terrain") or "plain").strip()[:16]
+                terrain = (data.get("terrain") or "settlement").strip()[:16]
+                settlement = (data.get("settlement") or "").strip()[:16]
                 if vid <= 0:
                     return self._json({"error": "id 必须 > 0"}, 400)
                 doc = json.loads(BORDERS.read_text(encoding="utf-8"))
@@ -615,12 +669,14 @@ class Handler(SimpleHTTPRequestHandler):
                     hit["name"] = name
                     hit["kind"] = kind
                     hit["terrain"] = terrain
+                    hit["settlement"] = settlement if terrain == "settlement" else ""
                 PARCEL_BAK.mkdir(parents=True, exist_ok=True)
                 stamp = time.strftime("%Y%m%d-%H%M%S")
                 (PARCEL_BAK / f"borders-{stamp}.json").write_bytes(BORDERS.read_bytes())
                 atomic_write(BORDERS, json.dumps(doc, ensure_ascii=False))
                 return self._json({"ok": True, "id": vid, "name": name, "kind": kind,
-                                   "terrain": terrain, "display": name + kind})
+                                   "terrain": terrain, "settlement": settlement,
+                                   "display": name + kind})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/parcel/clear_id"):

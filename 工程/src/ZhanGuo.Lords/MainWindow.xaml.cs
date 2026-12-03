@@ -51,6 +51,17 @@ public partial class MainWindow : Window
                 OpenEditor("/map-review/water_editor.html");
             }));
         Cards.Children.Add(Card(
+            "国家编辑器",
+            "国家与地方势力：改 tag/subtag/国色、新增国家；势力颜色会与宗主国国色中和。",
+            "可用", true,
+            async () =>
+            {
+                var ok = await ServerHost.EnsureAsync(SetStatus);
+                if (!ok) return;
+                OpenEditor("/lords/nation_editor.html");
+            }));
+
+        Cards.Children.Add(Card(
             "地块归属",
             "按地块刷国家与势力：选国 → 左键刷、右键擦。归属表是渲染与税基的来源。",
             "可用", true,

@@ -83,14 +83,21 @@
     <option value="关">关</option>
     <option value="津">津</option>
   </select>
-  <label>地形</label>
+  <label>地形（四大类）</label>
   <select id="terrainSel">
-    <option value="plain">平原 plain</option>
-    <option value="mountain">山地 mountain</option>
-    <option value="hill">丘陵 hill</option>
-    <option value="forest">林地 forest</option>
-    <option value="marsh">沼泽 marsh</option>
-    <option value="desert">沙地 desert</option>
+    <option value="mountain">山地</option>
+    <option value="lake">湖泊</option>
+    <option value="wetland">湿地</option>
+    <option value="settlement">居所</option>
+  </select>
+  <label id="settleLabel">居所类型（六类）</label>
+  <select id="settleSel">
+    <option value="dacheng">大城诸邑</option>
+    <option value="xingluo">星罗诸邑</option>
+    <option value="yicheng">一城广野</option>
+    <option value="buluo">野地部族</option>
+    <option value="shuniu">枢纽要塞</option>
+    <option value="xiandao">险道</option>
   </select>
   <div class="row" style="margin-top:8px">
     <button id="bSaveName">保存名称</button>
@@ -115,7 +122,7 @@
 <script>
 const cv=document.getElementById('cv'), ctx=cv.getContext('2d',{alpha:false});
 const W_CANVAS=9101, H_CANVAS=8509;
-let W=0,H=0, ids=null, water=null, names=new Map(), kinds=new Map(), terrains=new Map(), LUT=new Uint32Array(4096);
+let W=0,H=0, ids=null, water=null, names=new Map(), kinds=new Map(), terrains=new Map(), settlements=new Map(), LUT=new Uint32Array(4096);
 const fullName = id => (names.get(id)||'') + (kinds.get(id)||'');
 const view={scale:0.1,tx:0,ty:0};
 let tool='pencil', curId=1, selected=null, brushSize=8;
@@ -229,7 +236,12 @@ function renderQuick(){
 function syncPanel(){
   document.getElementById('nameInput').value=names.get(curId)||'';
   document.getElementById('kindSel').value=kinds.get(curId)||'';
-  document.getElementById('terrainSel').value=terrains.get(curId)||'plain';
+  const tr=terrains.get(curId)||'settlement';
+  document.getElementById('terrainSel').value=tr;
+  document.getElementById('settleSel').value=settlements.get(curId)||'yicheng';
+  const isSettle=(tr==='settlement');
+  document.getElementById('settleSel').style.display=isSettle?'':'none';
+  document.getElementById('settleLabel').style.display=isSettle?'':'none';
   document.getElementById('selInfo').textContent = selected!==null
     ? `已选中 p${String(selected).padStart(4,'0')} · ${countPixels(selected)} 像素`
     : '（用「选择」工具点一个地块）';
@@ -355,12 +367,13 @@ async function saveName(){
   const name=document.getElementById('nameInput').value.trim();
   const kind=document.getElementById('kindSel').value;
   const terrain=document.getElementById('terrainSel').value;
+  const settlement=terrain==='settlement'?document.getElementById('settleSel').value:'';
   try{
     const r=await fetch('/api/parcel/name',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({id:curId,name,kind,terrain})});
+      body:JSON.stringify({id:curId,name,kind,terrain,settlement})});
     const j=await r.json();
     if(!r.ok||j.error) throw new Error(j.error||'');
-    names.set(curId,name); kinds.set(curId,kind); terrains.set(curId,terrain);
+    names.set(curId,name); kinds.set(curId,kind); terrains.set(curId,terrain); settlements.set(curId,settlement);
     toast('已保存：p'+String(curId).padStart(4,'0')+' '+(name+kind||'（无名）'));
     draw(); renderQuick();
   }catch(e){toast('保存失败：'+e.message);}
@@ -484,6 +497,11 @@ document.getElementById('bUndo').onclick=undoLast;
 document.getElementById('bFit').onclick=fitAll;
 document.getElementById('bSaveName').onclick=saveName;
 document.getElementById('cbRiver').onchange=e=>toggleRiver(e.target.checked);
+document.getElementById('terrainSel').onchange=e=>{
+  const isS=e.target.value==='settlement';
+  document.getElementById('settleSel').style.display=isS?'':'none';
+  document.getElementById('settleLabel').style.display=isS?'':'none';
+};
 document.getElementById('nameInput').addEventListener('keydown',e=>{if(e.key==='Enter')saveName();});
 
 let rebakeTimer=null;
@@ -534,7 +552,8 @@ async function boot(){
   ids=new Uint16Array(buf);
   const meta=await mre.json();
   for(const p of (meta.parcels||[])){
-    names.set(p.id,p.name||''); kinds.set(p.id,p.kind||''); terrains.set(p.id,p.terrain||'plain');
+    names.set(p.id,p.name||''); kinds.set(p.id,p.kind||'');
+    terrains.set(p.id,p.terrain||'settlement'); settlements.set(p.id,p.settlement||'');
   }
 
   try{

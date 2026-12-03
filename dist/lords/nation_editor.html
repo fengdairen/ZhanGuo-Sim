@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>国家编辑器 · 诸侯编辑器</title>
+<style>
+  :root{--paper:#f2e6cf;--ink:#33241a;--line:rgba(120,90,56,.28);--accent:#8b2e2e;--card:#faf3e2}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#4a3f33;
+    font:13px/1.5 "Microsoft YaHei UI","SimSun",serif;color:var(--ink)}
+  #left{position:absolute;left:10px;top:10px;bottom:10px;width:300px;background:rgba(250,243,226,.97);
+    border:1px solid var(--line);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px}
+  #right{position:absolute;left:322px;right:10px;top:10px;bottom:10px;background:rgba(250,243,226,.97);
+    border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow:auto}
+  h3{margin:0;font-size:16px}
+  h4{margin:16px 0 8px;font-size:12px;color:#8a7350;letter-spacing:.05em}
+  input,select{font:inherit;padding:5px 7px;border-radius:6px;border:1px solid var(--line);
+    background:#fffdf6;color:var(--ink);width:100%}
+  button{font:inherit;font-size:12.5px;padding:5px 10px;border-radius:6px;cursor:pointer;
+    border:1px solid var(--line);background:var(--card);color:var(--ink)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button:disabled{opacity:.45;cursor:default}
+  #list{flex:1;overflow:auto;border-top:1px solid var(--line);padding-top:6px}
+  .row{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer}
+  .row:hover{background:#f3e6cc}
+  .row.on{background:#efe0c0;outline:1px solid var(--line)}
+  .sw{width:16px;height:16px;border-radius:4px;border:1px solid rgba(0,0,0,.25);flex:0 0 auto}
+  .tag{font-weight:600;min-width:32px}
+  .sub{color:#8a7350;font-size:11.5px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .field label{display:block;font-size:11.5px;color:#6b5a44;margin-bottom:3px}
+  #palette{display:grid;grid-template-columns:repeat(14,1fr);gap:4px;margin-top:6px}
+  #palette i{display:block;height:20px;border-radius:3px;border:1px solid rgba(0,0,0,.18);cursor:pointer}
+  #palette i:hover{outline:2px solid var(--accent)}
+  #factions{width:100%;border-collapse:collapse;font-size:12.5px}
+  #factions th,#factions td{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left}
+  #factions td input{padding:3px 5px}
+  #status{position:absolute;left:10px;bottom:-2px;display:none}
+  .muted{color:#8a7350;font-size:11.5px}
+  #toast{position:fixed;left:50%;top:16px;transform:translateX(-50%);padding:6px 14px;
+    background:rgba(40,26,12,.9);color:#f3e8cf;border-radius:7px;opacity:0;transition:.2s;z-index:9}
+  #toast.on{opacity:1}
+</style>
+</head>
+<body>
+<div id="left">
+  <h3>国家 / 地方势力</h3>
+  <input id="search" placeholder="搜国名、势力名…">
+  <div class="row" style="justify-content:space-between">
+    <button id="bAdd" class="primary">新增国家</button>
+    <button id="bReload">重载</button>
+  </div>
+  <div id="list"></div>
+</div>
+
+<div id="right">
+  <h3 id="title">选一个国家</h3>
+  <div class="muted" id="hint">左边点一个国家开始编辑；颜色可从矿物色板选，也可自由取色。</div>
+
+  <div id="editor" style="display:none">
+    <div class="grid" style="margin-top:12px">
+      <div class="field"><label>id（唯一主键，英文/数字）</label><input id="fId"></div>
+      <div class="field"><label>tag 国名（如「齐」）</label><input id="fTag"></div>
+      <div class="field"><label>subtag 别称（如「田氏齐国」，可空）</label><input id="fSubtag"></div>
+      <div class="field"><label>color 国色</label>
+        <div style="display:flex;gap:6px">
+          <input type="color" id="fColor" style="width:56px;padding:2px;height:32px">
+          <input id="fColorHex" placeholder="#rrggbb" style="flex:1">
+        </div>
+      </div>
+    </div>
+
+    <h4>矿物色板（点一个即用；也可用上面的取色器自由选）</h4>
+    <div id="palette"></div>
+
+    <h4>地方势力（lcolor 会与国色中和，显示为实际颜色）</h4>
+    <table id="factions">
+      <thead><tr><th style="width:26%">ltag 势力名</th><th style="width:20%">subltag</th>
+        <th style="width:22%">lcolor</th><th style="width:12%">中和后</th><th style="width:12%">贡赋</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div style="margin-top:8px"><button id="bAddFac">＋ 添加势力</button></div>
+
+    <div style="margin-top:18px;display:flex;gap:8px">
+      <button id="bSave" class="primary">保存</button>
+      <button id="bSaveAll">保存全部</button>
+      <span class="muted" id="saveState"></span>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const MINERALS = [
+  ['朱砂','#e12c2c'],['朱膘','#f26b38'],['土红','#b33a2b'],['赭石','#a0522d'],
+  ['铁棕','#6e4a2e'],['栗色','#6b3f2a'],['檀色','#b98a5e'],['砖红','#b04a3a'],
+  ['铁锈','#8c4a2f'],['胭脂','#a0294a'],['洋红','#c2185b'],['曙红','#e64a6b'],
+  ['紫铆','#6b2e5f'],['紫草','#7b3f6b'],['藕荷','#b79ac0'],['雪青','#c8b6d9'],
+  ['青金石','#2b3a8f'],['群青','#3b4fa0'],['钴蓝','#0047ab'],['普鲁士蓝','#003153'],
+  ['石青','#3a6ea5'],['空青','#4e8fa8'],['花青','#2e5c8a'],['靛蓝','#26456e'],
+  ['湖蓝','#2b7a9b'],['天青','#7fb2c4'],['蟹壳青','#3c4b52'],['黛','#3f4a5a'],
+  ['墨','#231f20'],['焦墨','#171513'],['淡墨','#6e6a67'],['月白','#dde7ec'],
+  ['石绿','#4f8a5b'],['铜绿','#4e9e7e'],['孔雀石','#2e8b57'],['松绿','#2f5d50'],
+  ['汁绿','#7fa86a'],['橄榄绿','#6b7a3a'],['苔绿','#5d6b3a'],['灰绿','#8a9a82'],
+  ['雌黄','#e8c547'],['石黄','#d9a441'],['土黄','#c79a4b'],['赭黄','#b07a3f'],
+  ['杏黄','#e8a33d'],['姜黄','#d9a43b'],['秋香','#c7b37a'],['檀香','#b98a4a'],
+  ['蛤白','#f2e8d5'],['蛤粉','#f3e9d2'],['铅白','#efefe6'],['锌白','#fafaf7'],
+  ['蛋壳','#f0e6d2'],['米色','#e6d5b8'],['苍青','#55707a'],['青灰','#6f7f83']
+];
+
+let nations=[], factions=[], cur=null, dirty=false;
+
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('on');
+  clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),1800);}
+function hex2rgb(h){h=(h||'#888888').replace('#','');if(h.length===3)h=h.split('').map(c=>c+c).join('');
+  return [parseInt(h.slice(0,2),16)||0,parseInt(h.slice(2,4),16)||0,parseInt(h.slice(4,6),16)||0];}
+function rgb2hex(r,g,b){const f=v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0');
+  return '#'+f(r)+f(g)+f(b);}
+function mixHex(a,b,k=0.5){const A=hex2rgb(a),B=hex2rgb(b);
+  return rgb2hex(A[0]*(1-k)+B[0]*k, A[1]*(1-k)+B[1]*k, A[2]*(1-k)+B[2]*k);}
+
+function renderList(){
+  const q=(document.getElementById('search').value||'').trim();
+  const box=document.getElementById('list'); box.innerHTML='';
+  nations.filter(n=>!q || (n.tag||'').includes(q) || (n.subtag||'').includes(q) || (n.id||'').includes(q))
+    .forEach(n=>{
+      const row=document.createElement('div');
+      row.className='row'+(cur&&cur.id===n.id?' on':'');
+      row.innerHTML=`<span class="sw" style="background:${n.color||'#999'}"></span>
+        <span class="tag">${n.tag||n.name||''}</span>
+        <span class="sub">${n.subtag||n.state||''}</span>`;
+      row.onclick=()=>select(n.id);
+      box.appendChild(row);
+    });
+}
+
+function renderPalette(){
+  const p=document.getElementById('palette'); p.innerHTML='';
+  for(const [name,hex] of MINERALS){
+    const i=document.createElement('i');
+    i.style.background=hex; i.title=name+' '+hex;
+    i.onclick=()=>{document.getElementById('fColor').value=hex; document.getElementById('fColorHex').value=hex;
+      touch();};
+    p.appendChild(i);
+  }
+}
+
+function factionsOf(nationId){ return factions.filter(f=>f.nation===nationId); }
+
+function renderFactions(){
+  const tb=document.querySelector('#factions tbody'); tb.innerHTML='';
+  if(!cur) return;
+  const base=document.getElementById('fColor').value || '#999999';
+  for(const f of factionsOf(cur.id)){
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td><input value="${(f.ltag||f.name||'').replace(/"/g,'&quot;')}"></td>
+      <td><input value="${(f.subltag||'').replace(/"/g,'&quot;')}"></td>
+      <td><input value="${f.lcolor||f.color||'#cccccc'}"></td>
+      <td><span class="sw" style="display:inline-block;background:${mixHex(base,f.lcolor||f.color||'#cccccc')}"></span></td>
+      <td><input value="${f.tribute??0.3}" style="width:60px"></td>
+      <td><button title="删除">✕</button></td>`;
+    const [tagI,subI,colI,,tri]=tr.querySelectorAll('input');
+    const del=tr.querySelector('button');
+    tagI.oninput=()=>{f.ltag=tagI.value; dirty=true;};
+    subI.oninput=()=>{f.subltag=subI.value; dirty=true;};
+    colI.oninput=()=>{f.lcolor=colI.value.trim(); tr.querySelectorAll('.sw')[0].style.background=mixHex(base,f.lcolor); dirty=true;};
+    tri.oninput=()=>{f.tribute=parseFloat(tri.value)||0; dirty=true;};
+    del.onclick=()=>{factions=factions.filter(x=>x!==f); dirty=true; renderFactions();};
+    tb.appendChild(tr);
+  }
+}
+
+function select(id){
+  cur=nations.find(n=>n.id===id)||null;
+  renderList();
+  const ed=document.getElementById('editor');
+  if(!cur){ ed.style.display='none'; return; }
+  ed.style.display='block';
+  document.getElementById('title').textContent=(cur.tag||'')+'  '+(cur.subtag||'');
+  document.getElementById('hint').textContent='id: '+cur.id;
+  document.getElementById('fId').value=cur.id||'';
+  document.getElementById('fTag').value=cur.tag||cur.name||'';
+  document.getElementById('fSubtag').value=cur.subtag||cur.state||'';
+  const c=cur.color||'#999999';
+  document.getElementById('fColor').value=c;
+  document.getElementById('fColorHex').value=c;
+  renderFactions();
+}
+
+function touch(){
+  if(!cur) return;
+  cur.tag=document.getElementById('fTag').value.trim();
+  cur.subtag=document.getElementById('fSubtag').value.trim();
+  cur.color=document.getElementById('fColorHex').value.trim()||document.getElementById('fColor').value;
+  cur.name=cur.tag; cur.state=cur.subtag;
+  dirty=true;
+  document.getElementById('title').textContent=cur.tag+'  '+cur.subtag;
+  renderList(); renderFactions();
+}
+
+async function load(){
+  const r=await fetch('/api/nation/list',{cache:'no-store'});
+  const j=await r.json();
+  if(j.error) throw new Error(j.error);
+  nations=j.nations; factions=j.factions;
+  dirty=false;
+  renderList();
+}
+
+async function saveNations(){
+  for(const n of nations){ n.name=n.tag; n.state=n.subtag; }
+  const r=await fetch('/api/nation/save',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({nations})});
+  const j=await r.json();
+  if(!r.ok||j.error) throw new Error(j.error||('HTTP '+r.status));
+  return j.count;
+}
+async function saveFactions(){
+  for(const f of factions){ f.name=f.ltag; f.color=f.lcolor||f.color; }
+  const r=await fetch('/api/faction/save',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({factions})});
+  const j=await r.json();
+  if(!r.ok||j.error) throw new Error(j.error||('HTTP '+r.status));
+  return j.count;
+}
+
+async function save(){
+  try{
+    touch();
+    const a=await saveNations();
+    const b=await saveFactions();
+    dirty=false;
+    toast(`已保存：国家 ${a}，势力 ${b}`);
+  }catch(e){toast('保存失败：'+e.message);}
+}
+
+document.getElementById('fTag').oninput=touch;
+document.getElementById('fSubtag').oninput=touch;
+document.getElementById('fColor').oninput=()=>{
+  document.getElementById('fColorHex').value=document.getElementById('fColor').value; touch();};
+document.getElementById('fColorHex').oninput=()=>{
+  const v=document.getElementById('fColorHex').value.trim();
+  if(/^#[0-9a-fA-F]{6}$/.test(v)) document.getElementById('fColor').value=v;
+  touch();};
+document.getElementById('search').oninput=renderList;
+document.getElementById('bReload').onclick=()=>load().then(()=>toast('已重载'));
+document.getElementById('bSave').onclick=save;
+document.getElementById('bSaveAll').onclick=save;
+document.getElementById('bAdd').onclick=()=>{
+  const id=prompt('新国家 id（英文/数字，唯一）','new'+Date.now().toString().slice(-4));
+  if(!id) return;
+  if(nations.some(n=>n.id===id)){toast('id 已存在');return;}
+  const tag=prompt('国名 tag（一个字，如「卫」）','新');
+  if(!tag) return;
+  nations.push({id,tag,subtag:'',color:'#b04a3a',name:tag,state:''});
+  dirty=true; renderList(); select(id);
+};
+document.getElementById('bAddFac').onclick=()=>{
+  if(!cur) return;
+  factions.push({id:'f'+Date.now().toString(36),nation:cur.id,ltag:'新势力',subltag:'',
+    lcolor:cur.color||'#cccccc',tribute:0.3});
+  dirty=true; renderFactions();
+};
+renderPalette();
+load().catch(e=>toast('载入失败：'+e.message));
+addEventListener('beforeunload',e=>{ if(dirty){ e.preventDefault(); e.returnValue=''; } });
+</script>
+</body>
+</html>

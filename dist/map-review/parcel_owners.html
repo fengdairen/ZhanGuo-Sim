@@ -105,7 +105,7 @@ function draw(){
     for(let sx=0;sx<vw;sx++){
       const wx=(sx-view.tx)/s;
       if(wx<0||wx>=W){ buf[base+sx]=paper; continue; }
-      const id=ids[row+(wx|0)];
+      const ix=wx|0, id=ids[row+ix];
       if(!id){ buf[base+sx]=paper; continue; }
       let c=fillLUT.get(id);
       if(c===undefined) c=hexToU32('#dddddd');
@@ -113,11 +113,38 @@ function draw(){
         const r=c&255,g=(c>>8)&255,b=(c>>16)&255;
         c=(255<<24)|(Math.min(255,b+55)<<16)|(Math.min(255,g+55)<<8)|Math.min(255,r+55);
       }
+      // 地块边界：右邻或下邻号不同 → 压暗一条
+      const rn = ix+1<W ? ids[row+ix+1] : 0;
+      const dn = row+W<ids.length ? ids[row+W+ix] : 0;
+      if(rn!==id || dn!==id){
+        const r=c&255,g=(c>>8)&255,b=(c>>16)&255;
+        const k=0.45;
+        c=(255<<24)|((b*k|0)<<16)|((g*k|0)<<8)|(r*k|0);
+      }
       buf[base+sx]=c;
     }
   }
   ctx.putImageData(img,0,0);
+  drawLabels(s);
   drawStatus();
+}
+
+function drawLabels(s){
+  if(s < 0.30) return;                 // 太远不画，免得糊成一团
+  const vw=cv.width, vh=cv.height;
+  ctx.font='12px "Microsoft YaHei UI","SimSun",serif';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  for(const [id,p] of parcels){
+    if(!p.name || !p.cx || !p.cy) continue;
+    if(p.px < 40000 && s < 0.6) continue;   // 小地块靠近了才标
+    const x=p.cx*s+view.tx, y=p.cy*s+view.ty;
+    if(x<-60||y<-20||x>vw+60||y>vh+20) continue;
+    const text=p.name;
+    ctx.lineWidth=3; ctx.strokeStyle='rgba(250,243,226,.85)';
+    ctx.strokeText(text,x,y);
+    ctx.fillStyle='#33241a';
+    ctx.fillText(text,x,y);
+  }
 }
 
 function drawStatus(){

@@ -316,6 +316,15 @@ class Handler(SimpleHTTPRequestHandler):
                         for r in _csv.DictReader(fh):
                             if r.get("kind") == "lake":
                                 lakes[1500 + int(r["id"]) - 183] = r.get("name") or ""
+                sample = ids[::4, ::4]
+                ys, xs = np.nonzero(sample)
+                vals = sample[ys, xs].astype(np.int64)
+                cnts = np.bincount(vals, minlength=4096)
+                sx = np.bincount(vals, weights=(xs * 4).astype(np.float64), minlength=4096)
+                sy = np.bincount(vals, weights=(ys * 4).astype(np.float64), minlength=4096)
+                cxs = (sx / np.maximum(cnts, 1)).round().astype(int)
+                cys = (sy / np.maximum(cnts, 1)).round().astype(int)
+
                 parcels = []
                 for pid, n in zip(uniq.tolist(), counts.tolist()):
                     if pid == 0:
@@ -329,6 +338,8 @@ class Handler(SimpleHTTPRequestHandler):
                         "terrain": "lake" if is_lake else meta.get("terrain", ""),
                         "settlement": "" if is_lake else meta.get("settlement", ""),
                         "px": int(n),
+                        "cx": int(cxs[pid]) if pid < 4096 else 0,
+                        "cy": int(cys[pid]) if pid < 4096 else 0,
                         "lake": is_lake,
                     })
                 parcels.sort(key=lambda x: x["id"])
@@ -624,7 +635,7 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 if PARCEL_REBAKE["running"]:
                     return self._json({"ok": True, "running": True, "note": "已在跑"}, 202)
-                import subprocess, sys, threading
+                import subprocess, sys
                 PARCEL_REBAKE.update(running=True, started=time.time(), rc=None, log="")
 
                 def _work():
@@ -691,7 +702,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._json({"error": "未知的烘焙任务: " + name}, 400)
                 if BAKE_STATE["running"]:
                     return self._json({"ok": True, "running": True, "note": "已有任务在跑"}, 202)
-                import subprocess, sys, threading
+                import subprocess, sys
                 BAKE_STATE.update(running=True, started=time.time(), rc=None, log="", name=name)
 
                 def _work(script=BAKE_SCRIPTS[name], tag=name):

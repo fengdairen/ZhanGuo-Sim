@@ -173,7 +173,13 @@ function renderFactions(){
     const tagI=inputs[0], subI=inputs[1], colPick=inputs[2], colHex=inputs[3];
     const del=tr.querySelector('button');
     if(!tagI||!subI||!colPick||!colHex||!del){ console.error('势力行结构异常，跳过', f); continue; }
-    tr.onclick=()=>{ activeFac=f; renderFactions(); };
+    // 选中行只换描边，**不重建表格**：重建会把刚点中的 input 销毁，焦点丢掉，就永远输不进去
+    tr.onclick=(e)=>{
+      if(e.target.closest('input,button')) return;
+      activeFac=f;
+      for(const r of tb.children) r.style.outline='';
+      tr.style.outline='2px solid var(--accent)';
+    };
     if(activeFac===f) tr.style.outline='2px solid var(--accent)';
     tagI.oninput=()=>{f.ltag=tagI.value; dirty=true;};
     subI.oninput=()=>{f.subltag=subI.value; dirty=true;};

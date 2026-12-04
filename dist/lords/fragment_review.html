@@ -43,7 +43,10 @@
     <button id="bKeep">保留（不是碎块）</button>
     <button id="bSkip">跳过</button>
   </div>
-  <div style="margin-top:12px"><button id="bSave" class="primary">保存到像素图</button></div>
+  <div style="margin-top:12px">
+    <button id="bAll" title="把剩下所有条目都按建议处理">全部按建议</button>
+  </div>
+  <div style="margin-top:8px"><button id="bSave" class="primary">保存到像素图</button></div>
   <div class="muted" id="state" style="margin-top:8px"></div>
 </div>
 <div id="toast"></div>
@@ -96,7 +99,7 @@ function draw(){
   const vw=cv.width, vh=cv.height;
   ctx.fillStyle='#3a2b1c'; ctx.fillRect(0,0,vw,vh);
   if(!it||!ids){ return; }
-  const px=collect(it.seed,it.parcel);
+  const px = it.pixels && it.pixels.length ? it.pixels : collect(it.seed,it.parcel);
   const set=new Set(px.map(([x,y])=>x+','+y));
   const cx=it.seed[0], cy=it.seed[1];
   const tilesX=Math.floor(vw/ZOOM), tilesY=Math.floor(vh/ZOOM);
@@ -127,8 +130,9 @@ function render(){
     document.getElementById('state').textContent=`已定 ${decisions.length} 条`;
     draw(); return;
   }
+  const typeName = it.type === 'spill' ? '溢出细条' : '孤块';
   document.getElementById('cur').innerHTML =
-    `<b>p${String(it.parcel).padStart(4,'0')} ${it.name||''}</b><br>` +
+    `<b>p${String(it.parcel).padStart(4,'0')} ${it.name||''}</b> <span class="muted">${typeName}</span><br>` +
     `碎块 ${it.size} 像素 · 建议并入 p${String(it.suggest).padStart(4,'0')} ${it.suggest_name||''}（接触 ${(it.share*100).toFixed(0)}%）`;
   const box=document.getElementById('nbs'); box.innerHTML='';
   const sel=document.getElementById('pickNb'); sel.innerHTML='';
@@ -149,7 +153,7 @@ function render(){
 
 function applyMerge(target){
   const it=current(); if(!it) return;
-  const px=collect(it.seed,it.parcel);
+  const px = it.pixels && it.pixels.length ? it.pixels : collect(it.seed,it.parcel);
   const edits=px.map(([x,y])=>[x,y,target]);
   decisions.push({parcel:it.parcel, seed:it.seed, size:px.length, target});
   for(const [x,y] of px) ids[y*W+x]=target;
@@ -162,6 +166,19 @@ document.getElementById('bSuggest').onclick=()=>{const it=current(); if(it) appl
 document.getElementById('bPick').onclick=()=>{const it=current(); if(it) applyMerge(+document.getElementById('pickNb').value);};
 document.getElementById('bKeep').onclick=()=>{const it=current(); if(it){ decisions.push({parcel:it.parcel, seed:it.seed, keep:true}); idx++; render(); }};
 document.getElementById('bSkip').onclick=()=>{ idx++; render(); };
+document.getElementById('bAll').onclick=()=>{
+  let n=0;
+  while(current()){
+    const it=current();
+    const px = it.pixels && it.pixels.length ? it.pixels : collect(it.seed,it.parcel);
+    pendingEdits.push(...px.map(([x,y])=>[x,y,it.suggest]));
+    for(const [x,y] of px) ids[y*W+x]=it.suggest;
+    decisions.push({parcel:it.parcel, seed:it.seed, size:px.length, target:it.suggest});
+    idx++; n++;
+  }
+  render();
+  toast(`已按建议处理 ${n} 条，记得点保存`);
+};
 document.getElementById('bSave').onclick=async ()=>{
   if(!pendingEdits.length){ toast('没有要保存的合并'); return; }
   try{

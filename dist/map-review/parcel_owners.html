@@ -45,6 +45,8 @@
 
 <div id="bar" class="panel">
   <b id="mode">国家层：未选</b>
+  <button id="bUndo" title="撤销上一笔（Ctrl+Z）">撤销</button>
+  <button id="bRedo" title="重做（Ctrl+Shift+Z）">重做</button>
   <span style="flex:1"></span>
   <span class="sub">左键刷 · 右键清除 · 拖动连续刷 · 湖泊不可归属</span>
 </div>
@@ -60,6 +62,7 @@ let sel='', selFaction='', factionMode=false;
 const view={scale:0.1,tx:0,ty:0};
 let hoverId=0, drag=null, dirty=false, saveTimer=null, saving=false;
 let fillLUT=new Map();
+let undoStack=[], redoStack=[], curBatch=null;   // 每笔：一个批次（单击或一次拖动）
 
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('on');
   clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),1600);}
@@ -162,6 +165,7 @@ function drawStatus(){
     ? ('势力层：'+((factionById(selFaction)||{}).ltag||'')+'（'+(nat?nat.tag:'')+'）')
     : ('国家层：'+(nat?nat.tag:'未选'));
   let st=`地块 ${parcels.size} · 已归属 ${Object.keys(owners).length}`;
+  if(undoStack.length) st+=` · 可撤销 ${undoStack.length} 笔`;
   if(dirty&&!saving) st+=' · 未保存';
   if(saving) st+=' · 保存中';
   document.getElementById('status').textContent=st;
@@ -202,10 +206,51 @@ function parcelAt(wx,wy){
 function assign(id, clear){
   const p=parcels.get(id);
   if(!p || p.lake) return false;
+  const prev = owners[p.key] ? Object.assign({}, owners[p.key]) : null;
   if(clear){ delete owners[p.key]; }
   else if(factionMode){ owners[p.key]={n:sel,f:selFaction}; }
   else { owners[p.key]={n:sel,f:''}; }
+  const next = owners[p.key] ? Object.assign({}, owners[p.key]) : null;
+  if(curBatch) curBatch.push({key:p.key, prev, next});
   dirty=true; scheduleSave(); return true;
+}
+
+function beginBatch(){ curBatch=[]; }
+function endBatch(){
+  if(curBatch && curBatch.length){
+    undoStack.push(curBatch);
+    if(undoStack.length>200) undoStack.shift();
+    redoStack.length=0;
+  }
+  curBatch=null;
+}
+function applyBatch(batch, invert){
+  for(const it of batch){
+    if(!invert){ if(it.next) owners[it.key]=Object.assign({}, it.next); else delete owners[it.key]; }
+    else { if(it.prev) owners[it.key]=Object.assign({}, it.prev); else delete owners[it.key]; }
+  }
+  dirty=true; buildLUT(); draw(); scheduleSave();
+}
+function undo(){
+  if(!undoStack.length){ toast('没有可撤销的'); return; }
+  const batch=undoStack.pop();
+  redoStack.push(batch);
+  for(let i=batch.length-1;i>=0;i--){
+    const it=batch[i];
+    if(it.prev) owners[it.key]=Object.assign({}, it.prev); else delete owners[it.key];
+  }
+  dirty=true; buildLUT(); draw(); scheduleSave();
+  toast('已撤销 '+batch.length+' 笔');
+}
+function redo(){
+  if(!redoStack.length){ toast('没有可重做的'); return; }
+  const batch=redoStack.pop();
+  undoStack.push(batch);
+  for(const it of batch){
+    if(it.next) owners[it.key]=Object.assign({}, it.next); else delete owners[it.key];
+  }
+  dirty=true; buildLUT(); draw(); scheduleSave();
+  toast('已重做 '+batch.length+' 笔');
 }
 
 function scheduleSave(){ clearTimeout(saveTimer); saveTimer=setTimeout(save,1200); }
@@ -235,6 +280,7 @@ cv.addEventListener('pointerdown',e=>{
   const id=parcelAt(wx,wy);
   if(!id) return;
   if(!sel){ toast('先在左边选一个国家'); return; }
+  beginBatch();
   if(assign(id, e.button===2)){ buildLUT(); }
   drag={paint:true,button:e.button};
   draw();
@@ -249,8 +295,14 @@ cv.addEventListener('pointermove',e=>{
   if(id!==hoverId) hoverId=id;
   draw();
 });
-addEventListener('pointerup',()=>{ drag=null; });
+addEventListener('pointerup',()=>{ drag=null; endBatch(); });
 cv.addEventListener('contextmenu',e=>e.preventDefault());
+document.getElementById('bUndo').onclick=undo;
+document.getElementById('bRedo').onclick=redo;
+addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){ e.preventDefault(); e.shiftKey?redo():undo(); }
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){ e.preventDefault(); redo(); }
+});
 document.getElementById('search').oninput=renderLists;
 addEventListener('resize',resize);
 

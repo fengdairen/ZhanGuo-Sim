@@ -33,6 +33,7 @@
   <div class="muted" id="prog">载入中…</div>
   <h4>当前碎块</h4>
   <div id="cur" class="muted">—</div>
+  <div class="muted">蓝=河道 · 浅蓝=湖 · 红框=候选碎条</div>
   <h4>周围是谁（按接触边占比）</h4>
   <div id="nbs"></div>
   <h4>怎么处理</h4>
@@ -53,7 +54,7 @@
 
 <script>
 const cv=document.getElementById('cv'), ctx=cv.getContext('2d',{alpha:false});
-let W=0,H=0, ids=null, items=[], names=new Map(), idx=0;
+let W=0,H=0, ids=null, wids=null, items=[], names=new Map(), idx=0;
 const decisions=[];   // {parcel, seed, target|null, keep:boolean}
 let pendingEdits=[];
 const ZOOM=14;
@@ -110,7 +111,11 @@ function draw(){
       if(x<0||y<0||x>=W||y>=H) continue;
       const id=ids[y*W+x];
       let [r,g,b]=colorOf(id);
-      if(set.has(x+','+y)){ r=Math.min(255,r+90); g=Math.min(255,g+40); b=Math.min(255,b+40); }
+      const wv=wids?wids[y*W+x]:0;
+      if(wv>=1&&wv<=182){ r=36; g=86; b=140; }          // 河道：深蓝
+      else if(wv>=183&&wv<=213){ r=120; g=180; b=210; }  // 湖：浅蓝
+      else if(wv>=214){ r=150; g=150; b=150; }           // 海岸：灰
+      if(set.has(x+','+y)){ r=Math.min(255,r+110); g=Math.min(255,g+40); b=Math.min(255,b+40); }
       ctx.fillStyle=`rgb(${r},${g},${b})`;
       ctx.fillRect(tx*ZOOM,ty*ZOOM,ZOOM-1,ZOOM-1);
     }
@@ -193,13 +198,15 @@ document.getElementById('bSave').onclick=async ()=>{
 addEventListener('resize',()=>{ cv.width=innerWidth-380; cv.height=innerHeight; draw(); });
 
 async function boot(){
-  const [raw,frag,meta]=await Promise.all([
+  const [raw,wraw,frag,meta]=await Promise.all([
     fetch('/api/parcel/raw',{cache:'no-store'}),
+    fetch('/api/water/raw',{cache:'no-store'}),
     fetch('/api/parcel/fragments',{cache:'no-store'}),
     fetch('/api/parcel/meta',{cache:'no-store'})
   ]);
   W=+raw.headers.get('X-W'); H=+raw.headers.get('X-H');
   ids=new Uint16Array(await raw.arrayBuffer());
+  wids=new Uint8Array(await wraw.arrayBuffer());
   const f=await frag.json();
   items=(f.review||[]).slice();
   for(const p of (await meta.json()).parcels||[]) names.set(p.id,p.name||'');

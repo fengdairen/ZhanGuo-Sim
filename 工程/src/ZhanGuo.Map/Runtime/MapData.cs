@@ -270,6 +270,19 @@ public sealed class MapData
         return texture;
     }
 
+    /// <summary>水体 id 图（R8）：河 1–182 / 湖 183–213 / 海岸 214+，边界 shader 用来避开河线。</summary>
+    public Texture2D? LoadWaterIdTexture()
+    {
+        var path = "res://assets/map/water_id_8192.png.bin";
+        if (!Godot.FileAccess.FileExists(path)) return null;
+        var image = DecodePng(path);
+        if (image == null) return null;
+        if (image.GetFormat() != Image.Format.R8) image.Convert(Image.Format.R8);
+        var tex = ImageTexture.CreateFromImage(image);
+        image.Dispose();
+        return tex;
+    }
+
     /// <summary>河流像素渲染用：水图 id / 距离场 / 最近河号 / 宽度 LUT（后三张由 bake_river_pixels.py 烘）。</summary>
     public (Texture2D? Id, Texture2D? Dist, Texture2D? Nearest, Texture2D? Width) LoadRiverPixelTextures()
     {

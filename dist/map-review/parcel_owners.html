@@ -48,7 +48,7 @@
   <button id="bUndo" title="撤销上一笔（Ctrl+Z）">撤销</button>
   <button id="bRedo" title="重做（Ctrl+Shift+Z）">重做</button>
   <span style="flex:1"></span>
-  <span class="sub">左键刷 · 右键清除 · 拖动连续刷 · 湖泊不可归属</span>
+  <span class="sub">左键刷（可拖动）· 右键单击橡皮 · 右键/中键拖动平移 · 湖泊不可归属</span>
 </div>
 
 <div id="info" class="panel">悬停看地块名；左键单击或拖动分配。</div>
@@ -275,27 +275,56 @@ cv.addEventListener('wheel',e=>{
 },{passive:false});
 
 cv.addEventListener('pointerdown',e=>{
+  // 中键：直接平移
   if(e.button===1){ drag={pan:true,mx:e.clientX,my:e.clientY,tx:view.tx,ty:view.ty}; return; }
+  // 右键：先待定——不动就橡皮，拖起来就平移
+  if(e.button===2){
+    drag={pendingRight:true, x0:e.clientX, y0:e.clientY,
+          wx:e.clientX, wy:e.clientY, moved:false,
+          mx:e.clientX, my:e.clientY, tx:view.tx, ty:view.ty,
+          cx:e.clientX, cy:e.clientY};
+    return;
+  }
   const [wx,wy]=s2w(e.clientX,e.clientY);
   const id=parcelAt(wx,wy);
   if(!id) return;
   if(!sel){ toast('先在左边选一个国家'); return; }
   beginBatch();
-  if(assign(id, e.button===2)){ buildLUT(); }
-  drag={paint:true,button:e.button};
+  if(assign(id, false)){ buildLUT(); }
+  drag={paint:true};
   draw();
 });
 cv.addEventListener('pointermove',e=>{
-  const [wx,wy]=s2w(e.clientX,e.clientY);
   if(drag&&drag.pan){
     view.tx=drag.tx+(e.clientX-drag.mx); view.ty=drag.ty+(e.clientY-drag.my); draw(); return;
   }
+  if(drag&&drag.pendingRight){
+    drag.cx=e.clientX; drag.cy=e.clientY;
+    const dx=e.clientX-drag.x0, dy=e.clientY-drag.y0;
+    if(!drag.moved && Math.hypot(dx,dy)>4) drag.moved=true;
+    if(drag.moved){ view.tx=drag.tx+dx; view.ty=drag.ty+dy; draw(); }
+    return;
+  }
+  const [wx,wy]=s2w(e.clientX,e.clientY);
   const id=parcelAt(wx,wy);
-  if(drag&&drag.paint && id){ if(assign(id, drag.button===2)) buildLUT(); }
+  if(drag&&drag.paint && id){ if(assign(id,false)) buildLUT(); }
   if(id!==hoverId) hoverId=id;
   draw();
 });
-addEventListener('pointerup',()=>{ drag=null; endBatch(); });
+addEventListener('pointerup',e=>{
+  if(drag&&drag.pendingRight){
+    if(!drag.moved){
+      // 右键单击 = 橡皮
+      const [wx,wy]=s2w(drag.wx,drag.wy);
+      const id=parcelAt(wx,wy);
+      if(id && parcels.get(id) && !parcels.get(id).lake){
+        beginBatch(); assign(id,true); endBatch(); buildLUT(); draw();
+      }
+    }
+    drag=null; return;
+  }
+  drag=null; endBatch();
+});
 cv.addEventListener('contextmenu',e=>e.preventDefault());
 document.getElementById('bUndo').onclick=undo;
 document.getElementById('bRedo').onclick=redo;

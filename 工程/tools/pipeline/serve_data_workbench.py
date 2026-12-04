@@ -39,6 +39,11 @@ ASSETS_MAP = ROOT / "工程" / "src" / "ZhanGuo.Map" / "assets" / "map"
 BORDERS_JSON = ROOT / "data" / "map" / "borders.json"
 FACTIONS = ROOT / "data" / "map" / "factions.json"
 
+# 服务是长驻进程：改了本脚本不会自动生效。把 pid 和脚本 mtime 报给客户端，
+# 客户端发现 mtime 变了就把这个进程杀掉重起（否则会一直用旧代码）。
+SERVER_PID = os.getpid()
+SERVER_MTIME = Path(__file__).stat().st_mtime
+
 # 流水线的四个步骤：脚本、产物、说明
 PIPELINE = {
     "id": {
@@ -145,6 +150,7 @@ BAKE_STATE = {"running": False, "started": 0.0, "rc": None, "log": "", "name": "
 BAKE_SCRIPTS = {
     "dist": "bake_parcel_dist.py",
     "owners": "derive_parcel_owners.py",
+    "terrain": "bake_terrain_hatch.py",
     "id": "bake_parcel_id.py",
     "border": "bake_parcel_border.py",
     "graph": "bake_river_graph.py",
@@ -228,7 +234,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/api/ping"):
-            return self._json({"ok": True, "data": str(DATA)})
+            # pid + 脚本 mtime：客户端据此判断"在跑的是不是改代码之前起的老进程"
+            return self._json({"ok": True, "data": str(DATA), "pid": SERVER_PID, "mtime": SERVER_MTIME})
         if self.path.startswith("/api/version"):
             return self._json({"stamp": sources_stamp()})
         if self.path.startswith("/api/vector"):

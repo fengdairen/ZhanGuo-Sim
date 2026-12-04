@@ -25,11 +25,9 @@ public static class ServerHost
         }
     }
 
-    /// <summary>确保服务在跑；返回是否可用。</summary>
+    /// <summary>确保服务在跑，且跑的是当前这份脚本（改了服务代码会自动重启）。</summary>
     public static async Task<bool> EnsureAsync(Action<string> log)
     {
-        if (Ping()) return true;
-
         var repo = Repo.Locate();
         var script = Path.Combine(repo, "工程/tools", "pipeline", "serve_data_workbench.py");
         if (!File.Exists(script))
@@ -38,6 +36,57 @@ public static class ServerHost
             return false;
         }
 
+        if (Ping())
+        {
+            var (current, pid) = Probe(script);
+            if (current) return true;
+            if (pid > 0)
+            {
+                // 服务是长驻进程：改了 serve_data_workbench.py 它不会自己换血，会把旧接口一直挂着
+                log("数据服务的代码更新过，重启中…");
+                try
+                {
+                    var p = Process.GetProcessById(pid);
+                    p.Kill(entireProcessTree: true);
+                    p.WaitForExit(4000);
+                }
+                catch { /* 已经退出/没权限就算了，下面照常启动 */ }
+                for (var i = 0; i < 30 && Ping(); i++) await Task.Delay(150);
+            }
+            else
+            {
+                log("数据服务是老版本（不报 pid），重启编辑器后才会更新");
+            }
+        }
+
+        return await StartAsync(repo, script, log);
+    }
+
+    /// <summary>在跑的服务是不是"当前这份脚本"起的；顺带拿到它的 pid。</summary>
+    private static (bool current, int pid) Probe(string script)
+    {
+        try
+        {
+            using var resp = Http.GetAsync($"{BaseUrl}/api/ping").GetAwaiter().GetResult();
+            if (!resp.IsSuccessStatusCode) return (false, 0);
+            var st = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            using var doc = System.Text.Json.JsonDocument.Parse(st);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("pid", out var pidEl)) return (false, 0);   // 老版本服务
+            var pid = pidEl.GetInt32();
+            if (!root.TryGetProperty("mtime", out var mEl)) return (false, pid);
+            var serverMtime = mEl.GetDouble();
+            var fileMtime = new DateTimeOffset(File.GetLastWriteTimeUtc(script)).ToUnixTimeSeconds();
+            return (Math.Abs(serverMtime - fileMtime) < 2, pid);
+        }
+        catch
+        {
+            return (false, 0);
+        }
+    }
+
+    private static async Task<bool> StartAsync(string repo, string script, Action<string> log)
+    {
         log("启动数据服务…");
         try
         {

@@ -40,6 +40,7 @@
 
 <div id="bar" class="panel">
   <button id="tPaint" class="on" title="左键画；拖动连续画">画笔</button>
+  <button id="tBucket" title="油漆桶：填满相连同色块（G）">油漆桶</button>
   <button id="tErase" title="把像素清成 0">橡皮</button>
   <button id="tPick" title="点一下，取该像素的 id 当画笔">吸管</button>
   <button id="tLine" title="点 A 再点 B，用正交阶梯连起来（修断口用）">连线</button>
@@ -189,14 +190,14 @@ function drawStatus(){
   paintSwatch();
 }
 
+let bulkMode=false;
 function setPixel(x,y,v){
   if(x<0||y<0||x>=W||y>=H) return;
   const i=y*W+x, old=ids[i];
   if(old===v) return;
   ids[i]=v; edits.set(i,v);
   batchLog.push({x,y,old,new:v,ts:Date.now(),break:bi,kind:breaks[bi]?breaks[bi].kind:''});
-  mirrorPending();
-  scheduleSave();
+  if(!bulkMode){ mirrorPending(); scheduleSave(); }
 }
 
 function stairLine(x0,y0,x1,y1,cb){
@@ -208,6 +209,34 @@ function stairLine(x0,y0,x1,y1,cb){
     else x+=dx;
     cb(x,y);
   }
+}
+
+// 油漆桶：扫描线填满 4 连通的同 id 区域；超过 30 万像素中止
+function floodFill(x0,y0,newId){
+  if(!ids) return 0;
+  const target=ids[y0*W+x0];
+  if(target===newId) return 0;
+  const cap=300000;
+  let n=0;
+  bulkMode=true;
+  const stack=[[x0,y0]];
+  while(stack.length){
+    const [x,y]=stack.pop();
+    if(ids[y*W+x]!==target) continue;
+    let lx=x; while(lx>0 && ids[y*W+lx-1]===target) lx--;
+    let rx=x; while(rx<W-1 && ids[y*W+rx+1]===target) rx++;
+    for(let k=lx;k<=rx;k++){
+      if(ids[y*W+k]!==target) continue;
+      setPixel(k,y,newId);
+      if(++n>cap){ bulkMode=false; mirrorPending(); scheduleSave(); return -1; }
+    }
+    for(const yy of [y-1,y+1]){
+      if(yy<0||yy>=H) continue;
+      for(let k=lx;k<=rx;k++) if(ids[yy*W+k]===target) stack.push([k,yy]);
+    }
+  }
+  bulkMode=false; mirrorPending(); scheduleSave();
+  return n;
 }
 
 function paintAt(x,y){ setPixel(x,y, tool==='erase'?0:curId); }
@@ -409,6 +438,15 @@ cv.addEventListener('pointerdown',e=>{
     }
     return;
   }
+  if(tool==='bucket'){
+    const x=Math.floor(wx), y=Math.floor(wy);
+    if(x<0||y<0||x>=W||y>=H) return;
+    const n=floodFill(x,y,curId);
+    if(n===0) toast('这一块已经是这个 id 了');
+    else if(n<0) toast('区域太大，已中止（超过 30 万像素）');
+    else toast(`已填 ${n} 像素`);
+    draw(); return;
+  }
   if(tool==='line'){
     const p=[Math.floor(wx),Math.floor(wy)];
     if(!lineA){ lineA=p; toast('起点已设，再点终点（Esc 取消）'); draw(); }
@@ -443,6 +481,7 @@ addEventListener('keydown',e=>{
   if(e.key==='Escape'){ lineA=null; draw(); }
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){ e.preventDefault(); save(); }
   if(e.key==='0'){ fitAll(); }
+  if(e.key.toLowerCase()==='g'){ document.getElementById('tBucket').onclick(); }
 });
 
 document.getElementById('bSave').onclick=save;
@@ -457,11 +496,11 @@ document.getElementById('bMode').onclick=()=>{
   document.getElementById('bMode').textContent = colorMode==='id' ? '配色：河号' : '配色：水量';
   buildLUT(); draw();
 };
-for(const [id,t] of [['tPaint','paint'],['tErase','erase'],['tPick','pick'],['tLine','line']]){
+for(const [id,t] of [['tPaint','paint'],['tBucket','bucket'],['tErase','erase'],['tPick','pick'],['tLine','line']]){
   document.getElementById(id).onclick=()=>{
     tool=t; lineA=null;
-    for(const k of ['tPaint','tErase','tPick','tLine']) document.getElementById(k).classList.toggle('on',k===id);
-    cv.style.cursor=t==='pick'?'copy':'crosshair'; draw();
+    for(const k of ['tPaint','tBucket','tErase','tPick','tLine']) document.getElementById(k).classList.toggle('on',k===id);
+    cv.style.cursor=t==='pick'?'copy':(t==='bucket'?'cell':'crosshair'); draw();
   };
 }
 addEventListener('beforeunload',()=>{

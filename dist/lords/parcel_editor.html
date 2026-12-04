@@ -99,8 +99,8 @@
     <option value="shuniu">枢纽要塞</option>
     <option value="xiandao">险道</option>
   </select>
-  <div class="row" style="margin-top:8px">
-    <button id="bSaveName">保存名称</button>
+  <div class="row" style="margin-top:8px;font-size:12px;color:#6b5a44">
+    <span id="nameState">改动自动保存</span>
   </div>
 
   <h4 style="margin-top:14px">快选（数字键 1–9）</h4>
@@ -218,6 +218,10 @@ function drawStatus(){
 
 function setCur(id, pushQuick=true){
   if(!id) return;
+  if(id!==curId && nameDirty){            // 切走前把上一个地块的改动落盘（载荷此刻已固定）
+    clearTimeout(nameTimer); nameTimer=null;
+    saveName(false);
+  }
   curId=id;
   if(pushQuick){ quick=[id].concat(quick.filter(q=>q!==id)).slice(0,quickCap); renderQuick(); }
   buildLUT(); syncPanel(); draw();
@@ -364,21 +368,44 @@ async function clearCurrent(){
   }catch(e){toast('清空失败：'+e.message);}
 }
 
-async function saveName(){
+// 名字/类别/地形：停手 0.7 s 自动存（和像素一样，不用点按钮）
+let nameTimer=null, nameDirty=false, nameRetry=0;
+function nameState(txt,color){
+  const el=document.getElementById('nameState'); if(!el) return;
+  el.textContent=txt; el.style.color=color||'#6b5a44';
+}
+function scheduleNameSave(){
   if(!curId) return;
+  nameDirty=true; nameState('待保存…','#8a6a20');
+  clearTimeout(nameTimer);
+  nameTimer=setTimeout(()=>saveName(false),700);
+}
+
+async function saveName(manual){
+  if(!curId) return;
+  const id=curId;                                  // 载荷在这一刻固定，切地块也不会串
   const name=document.getElementById('nameInput').value.trim();
   const kind=document.getElementById('kindSel').value;
   const terrain=document.getElementById('terrainSel').value;
   const settlement=terrain==='settlement'?document.getElementById('settleSel').value:'';
+  nameTimer=null;
+  nameState('保存中…','#8a6a20');
   try{
     const r=await fetch('/api/parcel/name',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({id:curId,name,kind,terrain,settlement})});
+      body:JSON.stringify({id,name,kind,terrain,settlement})});
     const j=await r.json();
     if(!r.ok||j.error) throw new Error(j.error||'');
-    names.set(curId,name); kinds.set(curId,kind); terrains.set(curId,terrain); settlements.set(curId,settlement);
-    toast('已保存：p'+String(curId).padStart(4,'0')+' '+(name+kind||'（无名）'));
+    names.set(id,name); kinds.set(id,kind); terrains.set(id,terrain); settlements.set(id,settlement);
+    if(id===curId) nameDirty=false;      // 已切到别的地块就别把新地块的脏标记清掉
+    nameRetry=0;    nameState('已保存 '+new Date().toLocaleTimeString('zh-CN',{hour12:false}),'#2d6a3a');
+    if(manual) toast('已保存：p'+String(id).padStart(4,'0')+' '+(name+kind||'（无名）'));
     draw(); renderQuick();
-  }catch(e){toast('保存失败：'+e.message);}
+  }catch(e){
+    nameRetry++;
+    nameState('未保存 · 第 '+nameRetry+' 次重试（按 Enter 立刻重试）','#b03020');
+    clearTimeout(nameTimer);
+    nameTimer=setTimeout(()=>saveName(false), Math.min(15000, 800*Math.pow(1.7,Math.min(nameRetry,6))));
+  }
 }
 
 async function toggleRiver(on){
@@ -497,14 +524,22 @@ document.getElementById('bNew').onclick=newParcel;
 document.getElementById('bClear').onclick=clearCurrent;
 document.getElementById('bUndo').onclick=undoLast;
 document.getElementById('bFit').onclick=fitAll;
-document.getElementById('bSaveName').onclick=saveName;
 document.getElementById('cbRiver').onchange=e=>toggleRiver(e.target.checked);
+document.getElementById('nameInput').addEventListener('input', scheduleNameSave);
+document.getElementById('kindSel').addEventListener('change', scheduleNameSave);
+document.getElementById('settleSel').addEventListener('change', scheduleNameSave);
 document.getElementById('terrainSel').onchange=e=>{
   const isS=e.target.value==='settlement';
   document.getElementById('settleSel').style.display=isS?'':'none';
   document.getElementById('settleLabel').style.display=isS?'':'none';
+  scheduleNameSave();
 };
-document.getElementById('nameInput').addEventListener('keydown',e=>{if(e.key==='Enter')saveName();});
+document.getElementById('nameInput').addEventListener('keydown',e=>{
+  if(e.key!=='Enter') return;
+  e.preventDefault();
+  clearTimeout(nameTimer); nameTimer=null;
+  saveName(true);
+});
 
 let rebakeTimer=null;
 async function rebake(){

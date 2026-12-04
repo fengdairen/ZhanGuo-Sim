@@ -191,7 +191,6 @@ public partial class MapView : Control
         uniform sampler2D parcel_dist : filter_linear, repeat_disable;
         uniform sampler2D owners : filter_nearest, repeat_disable;
         uniform sampler2D palette : filter_nearest, repeat_disable;
-        uniform sampler2D water_map : filter_nearest, repeat_disable;
         uniform vec2 map_size = vec2(8192.0, 7659.0);
         uniform float texel_world = 1.1109;
         uniform float zoom = 1.0;
@@ -254,18 +253,7 @@ public partial class MapView : Control
                     halo = (1.0 - smoothstep(wide - aa * 2.0, wide + aa * 2.0, d)) * halo_amt;
                 }
                 float a_core = core * (national ? 0.92 : 0.55);
-                // 河上不画地块细线：河道自己就是分界，再压一条会变成"双描边"
-                float wv = texture(water_map, UV).r * 255.0;
-                bool on_water = (wv > 0.5);
-                if (!on_water) {
-                    vec2 pxw = 1.5 / map_size;
-                    on_water = texture(water_map, UV + vec2(pxw.x, 0.0)).r * 255.0 > 0.5
-                            || texture(water_map, UV - vec2(pxw.x, 0.0)).r * 255.0 > 0.5
-                            || texture(water_map, UV + vec2(0.0, pxw.y)).r * 255.0 > 0.5
-                            || texture(water_map, UV - vec2(0.0, pxw.y)).r * 255.0 > 0.5;
-                }
-                if (on_water && !national) alpha = 0.0;
-                alpha = alpha * (national ? national_vis : internal_vis);
+                alpha = max(a_core, halo) * (national ? national_vis : internal_vis);
                 col = national ? border_color_for(n0, n1) : border_color;
             } else {
                 vec3 m = texture(border_mask, UV).rgb;
@@ -523,7 +511,6 @@ public partial class MapView : Control
         _borderMat.SetShaderParameter("parcel_dist", distTexture);
         _borderMat.SetShaderParameter("owners", ownersTexture);
         _borderMat.SetShaderParameter("palette", _paletteTexture);
-        _borderMat.SetShaderParameter("water_map", _data.LoadWaterIdTexture());
         _borderMat.SetShaderParameter("faction_owners", _data.LoadFactionOwnersTexture());
         _borderMat.SetShaderParameter("faction_palette", _data.LoadFactionPaletteTexture());
         _borderMat.SetShaderParameter("canvas_size", _data.Meta.Canvas);

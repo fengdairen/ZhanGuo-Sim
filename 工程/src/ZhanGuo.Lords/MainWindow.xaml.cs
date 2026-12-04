@@ -74,7 +74,7 @@ public partial class MainWindow : Window
 
         Cards.Children.Add(Card(
             "烘焙",
-            "距离场（画完必跑，约 17 s）+ 归属表重建。跑完重开舆图即可看到。",
+            "距离场（画完必跑，约 17 s）+ 归属表重建 + 山地斜线。跑完重开舆图即可看到。",
             "可用", true,
             async () =>
             {
@@ -98,6 +98,7 @@ public partial class MainWindow : Window
     {
         await ServerHost.RunBakeAsync("dist", log);
         await ServerHost.RunBakeAsync("owners", log);
+        await ServerHost.RunBakeAsync("terrain", log);   // 改了地形（山地斜线）就得重烘这张贴图
     }
 
     private Border Card(string title, string desc, string badge, bool enabled, Func<Task>? onClick)

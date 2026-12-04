@@ -56,6 +56,11 @@ PIPELINE = {
         "args": [],
         "output": "parcel_owners.csv",
     },
+    "terrain": {
+        "script": "tools/pipeline/bake_terrain_hatch.py",
+        "args": [],
+        "output": "parcel_terrain_hatch_8192.png.bin",
+    },
 }
 
 _pipeline_lock = threading.Lock()

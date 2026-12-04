@@ -49,7 +49,7 @@ public static class MapLauncher
             return;
         }
 
-        var psi2 = new ProcessStartInfo(exe, $"\"{project}\"")
+        var psi2 = new ProcessStartInfo(exe, $"--path \"{project}\"")
         {
             WorkingDirectory = repo,
             UseShellExecute = true,

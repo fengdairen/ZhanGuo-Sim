@@ -314,16 +314,19 @@ def main() -> int:
     if legacy.shape != (h, w):
         legacy = np.asarray(Image.fromarray(legacy).resize((w, h), Image.Resampling.NEAREST))
     meta = json.loads(LEGACY_META.read_text(encoding="utf-8"))
-    index_of = dict(meta["nation_index"])
+    meta_index = dict(meta["nation_index"])      # 旧 289 面的编号；其中 20 个是旧编辑器的自动 id，已失效
     nations = json.loads(NATIONS.read_text(encoding="utf-8"))["nations"]
+    # 现行国号 → 索引：按 nations.json 的顺序 1..N。前 9 个（鲁齐鲁魏韩赵秦越楚）
+    # 与旧编号一致，其余接在后面，所以老存档的颜色不会跳。
+    index_of = {n["id"]: i + 1 for i, n in enumerate(nations)}
 
     # 有权威表就以它为准（控制台写的就是它）；否则退回旧 289 面回填
     if AUTHORITATIVE.exists():
         return from_authoritative(claims, index_of, nations)
 
-    by_index = {index_of[n["id"]]: n for n in nations if n["id"] in index_of}
+    by_index = {meta_index[n["id"]]: n for n in nations if n["id"] in meta_index}
     if len(by_index) != len(nations):
-        missing = [n["id"] for n in nations if n["id"] not in index_of]
+        missing = [n["id"] for n in nations if n["id"] not in meta_index]
         print("WARN nations missing from legacy index:", missing)
 
     rows = []

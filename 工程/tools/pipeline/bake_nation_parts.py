@@ -8,7 +8,7 @@
 口径
     邻接 = 4 邻相接、地块号不同的一对；两侧同属一国 → 并查集合并成一片；
     面积 = 片内像素数（换算到 canvas 9101×8509 像素）；
-    锚点 = 片内**最大地块**的像素质心（必在片内；飞地各自成片、各写一次国名）。
+    锚点 = **整片**的像素质心（国家中心；凹形或飞地落片外时，吸附到本片离质心最近的像素）。
 
 产物：src/ZhanGuo.Map/assets/map/nation_parts.json
       {"parts":[{"nation":9,"name":"楚","x":…,"y":…,"area":…,"parcels":158}]}
@@ -118,19 +118,26 @@ def main() -> int:
         parts.setdefault(find(p), []).append(p)
     print(f"分片 {len(parts)}  {time.time()-t0:.1f}s")
 
-    # ── 每片：面积 = 像素数；锚点 = 片内最大地块的像素质心 ──
+    # ── 每片：面积 = 像素数；锚点 = **整片**的像素质心（不是最大地块的）──
     out, small = [], 0
     for members in parts.values():
         nation = own[members[0]]
         area_px = sum(int(cnt[p]) for p in members)
-        biggest = max(members, key=lambda p: cnt[p])
-        n = max(int(cnt[biggest]), 1)
-        cx, cy = float(sumx[biggest]) / n, float(sumy[biggest]) / n
-        # 质心可能落在凹形地块的外面（甚至别国地上）：吸附到该地块离质心最近的像素
-        ys_, xs_ = np.nonzero(ids == biggest)
-        if len(xs_):
-            k = int(np.argmin((xs_ - cx) ** 2 + (ys_ - cy) ** 2))
-            cx, cy = float(xs_[k]), float(ys_[k])
+        # 国名要落在国家中心：面积加权的像素质心，把整片的地都算进去
+        tot = max(area_px, 1)
+        cx = sum(float(sumx[p]) for p in members) / tot
+        cy = sum(float(sumy[p]) for p in members) / tot
+        # 凹形/飞地时质心可能落在片外（甚至别国地上）→ 吸附到本片离质心最近的像素
+        ix, iy = int(round(cx)), int(round(cy))
+        inside = (0 <= ix < w and 0 <= iy < h and own.get(int(ids[iy, ix])) == nation)
+        if not inside:
+            lut_p = np.zeros(N, dtype=bool)
+            for p in members:
+                lut_p[p] = True
+            ys_, xs_ = np.nonzero(lut_p[ids])
+            if len(xs_):
+                k = int(np.argmin((xs_ - cx) ** 2 + (ys_ - cy) ** 2))
+                cx, cy = float(xs_[k]), float(ys_[k])
         if area_px < 200:
             small += 1
         out.append({

@@ -119,7 +119,7 @@ def write_factions(claims, table, nations, index_of) -> None:
         })
 
     ASSETS.mkdir(parents=True, exist_ok=True)
-    with (ASSETS / "faction_owners.csv").open("w", encoding="utf-8", newline="") as f:
+    with (ASSETS / "faction_owners.txt").open("w", encoding="utf-8", newline="") as f:
         f.write("parcel_id,faction_index,faction_id,nation_index\n")
         for c in claims:
             cid = str(c["id"])
@@ -130,19 +130,21 @@ def write_factions(claims, table, nations, index_of) -> None:
     (ASSETS / "factions.txt").write_text(
         json.dumps({"factions": doc}, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    # 质心
+    # 质心（按像素面积加权）
+    stats = parcel_stats()
     acc: dict[str, list[float]] = {}
     for c in claims:
         cid = str(c["id"])
         fac = table.get(cid, ("", ""))[1]
-        if not fac or not c.get("ring"):
+        if not fac:
             continue
-        area, cx, cy = _ring_centroid(c["ring"])
-        if area <= 0:
+        st = stats.get(int(cid.lstrip("pP")))
+        if not st:
             continue
+        area, cx, cy = st
         e = acc.setdefault(fac, [0.0, 0.0, 0.0])
         e[0] += area; e[1] += cx * area; e[2] += cy * area
-    with (ASSETS / "faction_centroids.csv").open("w", encoding="utf-8", newline="") as f:
+    with (ASSETS / "faction_centroids.txt").open("w", encoding="utf-8", newline="") as f:
         f.write("faction_index,faction_id,name,nation,area,cx,cy\n")
         for fid, (area, sx, sy) in sorted(acc.items(), key=lambda kv: -kv[1][0]):
             idx = index_of_fac.get(fid, 0)
@@ -160,7 +162,7 @@ def write_national_mask() -> None:
     不再靠跨边采样猜邻国（窄地块、尖角处会跳过头，导致国界线不生成）。
     """
     id_path = ASSETS / "parcel_id_8192.png.bin"
-    own_path = ASSETS / "parcel_owners.csv"
+    own_path = ASSETS / "parcel_owners.txt"
     if not id_path.exists() or not own_path.exists():
         print("national_mask skipped（缺 id 图或归属表）")
         return
@@ -204,20 +206,51 @@ def write_national_mask() -> None:
     print(f"national_mask {w}x{h} png={len(raw)/1e6:.2f} MB edge={int(mask.sum())}")
 
 
+_PARCEL_STATS: dict[int, tuple[float, float, float]] | None = None
+
+
+def parcel_stats() -> dict[int, tuple[float, float, float]]:
+    """每个地块的 (面积, 质心x, 质心y)，直接按 parcel_id 像素算。
+
+    矢量环删掉以后，面积/质心不能再从 claims 的 ring 来 —— 像素就是面积。
+    返回画布坐标（9101 宽）下的质心。
+    """
+    global _PARCEL_STATS
+    if _PARCEL_STATS is not None:
+        return _PARCEL_STATS
+    arr = np.asarray(Image.open(ASSETS / "parcel_id_8192.png.bin"))
+    ids = arr[:, :, 0].astype(np.uint16) | (arr[:, :, 1].astype(np.uint16) << 8)
+    h, w = ids.shape
+    ys, xs = np.nonzero(ids)
+    vals = ids[ys, xs].astype(np.int64)
+    n = int(vals.max()) + 1
+    area = np.bincount(vals, minlength=n).astype(np.float64)
+    sx = np.bincount(vals, weights=xs.astype(np.float64), minlength=n)
+    sy = np.bincount(vals, weights=ys.astype(np.float64), minlength=n)
+    scale = 9101.0 / w
+    _PARCEL_STATS = {
+        i: (float(area[i]) * scale * scale, float(sx[i] / area[i]) * scale, float(sy[i] / area[i]) * scale)
+        for i in range(1, n) if area[i] > 0
+    }
+    return _PARCEL_STATS
+
+
 def write_nation_centroids(claims, table, nations, index_of) -> None:
     """按地块面积加权算各国质心，写 assets/map/nation_centroids.csv（国名标注用）。
 
     归属一改这里就跟着更新——国名要落在该国领土的重心上，不能写死。
     """
+    stats = parcel_stats()
     acc: dict[str, list[float]] = {}
     for c in claims:
         cid = str(c["id"])
         nat = table.get(cid, ("", ""))[0]
-        if not nat or not c.get("ring"):
+        if not nat:
             continue
-        area, cx, cy = _ring_centroid(c["ring"])
-        if area <= 0:
+        st = stats.get(int(cid.lstrip("pP")))
+        if not st:
             continue
+        area, cx, cy = st
         e = acc.setdefault(nat, [0.0, 0.0, 0.0])
         e[0] += area
         e[1] += cx * area
@@ -225,7 +258,7 @@ def write_nation_centroids(claims, table, nations, index_of) -> None:
 
     by_id = {n["id"]: n for n in nations}
     ASSETS.mkdir(parents=True, exist_ok=True)
-    with (ASSETS / "nation_centroids.csv").open("w", encoding="utf-8", newline="") as f:
+    with (ASSETS / "nation_centroids.txt").open("w", encoding="utf-8", newline="") as f:
         f.write("nation_index,nation_id,name,area,cx,cy\n")
         for nat, (area, sx, sy) in sorted(acc.items(), key=lambda kv: -kv[1][0]):
             idx = index_of.get(nat, 0)
@@ -264,7 +297,7 @@ def from_authoritative(claims, index_of, nations) -> int:
             counts[idx] += 1
 
     ASSETS.mkdir(parents=True, exist_ok=True)
-    with (ASSETS / "parcel_owners.csv").open("w", encoding="utf-8", newline="") as f:
+    with (ASSETS / "parcel_owners.txt").open("w", encoding="utf-8", newline="") as f:
         f.write("parcel_id,nation_index,nation_id,faction,since,source,share\n")
         for r in sorted(rows):
             f.write(",".join(str(v) for v in r) + "\n")
@@ -303,14 +336,41 @@ def from_authoritative(claims, index_of, nations) -> int:
     return 0
 
 
+def load_parcel_claims() -> list[dict]:
+    """地块清单（id + 名字）：2026-12-05 起从 parcel_names.csv + 像素图取，不再读矢量 claims。
+
+    ID 图里有、名字表里没有的号也要列出来 —— 新画的地块在取名之前必须能写进归属表。
+    """
+    import csv as _csv
+
+    rows: list[dict] = []
+    names: dict[int, str] = {}
+    pn = REPO / "data/map/parcel_names.csv"
+    if pn.exists():
+        with pn.open(encoding="utf-8-sig", newline="") as fh:
+            for r in _csv.DictReader(fh):
+                try:
+                    pid = int(r["parcel_id"])
+                except (KeyError, ValueError):
+                    continue
+                names[pid] = r.get("name") or ""
+                rows.append({"id": f"p{pid:04d}", "name": names[pid]})
+    ids_path = ASSETS / "parcel_id_8192.png.bin"
+    if ids_path.exists():
+        arr = np.asarray(Image.open(ids_path))
+        u = np.unique(arr[:, :, 0].astype(np.uint16) | (arr[:, :, 1].astype(np.uint16) << 8))
+        for v in u:
+            v = int(v)
+            if 1 <= v <= 1499 and v not in names:
+                rows.append({"id": f"p{v:04d}", "name": ""})
+    return rows
+
+
 def main() -> int:
-    d = json.loads(BORDERS.read_text(encoding="utf-8"))
-    all_claims = d.get("claims") or []
-    # 只有旧的 289 面回填需要几何；权威表那条路只认 pixels + 归属表。
-    # 注意别把 ring=[] 的「像素桩」滤掉——画新地块时新建的 claim 就是这种，
-    # 滤掉的话它的归属/势力永远写不进运行时表（p0924 就是这么"烘焙不上"的）。
-    claims = [c for c in all_claims if c.get("ring")]
-    canvas = tuple(d.get("canvas") or (9101, 8509))
+    all_claims = load_parcel_claims()
+    # 矢量环已经删了，旧 "289 面回填" 那条路不再有几何输入；有权威表就走像素路。
+    claims: list[dict] = []
+    canvas = (9101, 8509)
     w, h = RES, round(canvas[1] * RES / canvas[0])
     s = RES / canvas[0]
 
@@ -366,7 +426,7 @@ def main() -> int:
             unowned.append((pid, c.get("name", ""), share))
 
     ASSETS.mkdir(parents=True, exist_ok=True)
-    with (ASSETS / "parcel_owners.csv").open("w", encoding="utf-8", newline="") as f:
+    with (ASSETS / "parcel_owners.txt").open("w", encoding="utf-8", newline="") as f:
         f.write("parcel_id,nation_index,nation_id,faction,since,source,share\n")
         for r in sorted(rows):
             f.write(",".join(str(v) for v in r) + "\n")

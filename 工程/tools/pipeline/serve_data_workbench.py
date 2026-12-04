@@ -7,8 +7,7 @@
   本地服务把读写放到进程侧，网页只发 HTTP 请求，从此不用再指定。
 
 接口：
-  GET  /api/load   读 data/map/rivers/river_segments.json
-  POST /api/save   原子写入（写前留一份时间戳备份，保留最近 30 份）
+    POST /api/save   原子写入（写前留一份时间戳备份，保留最近 30 份）
   GET  /api/ping   探活
   其余路径         按 dist/ 提供静态文件
 
@@ -31,9 +30,51 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 WEB = ROOT / "dist"            # 服务整个 dist/，页面才能相对取到 ../map-review/ditu.png
-DATA = ROOT / "data" / "map" / "rivers" / "river_segments.json"
 ACCESS = ROOT / ".cache" / "data_server_access.log"
 PARCEL_OWNERS = ROOT / "data" / "map" / "parcel_owners.csv"
+# 地块名字/类别/地形：2026-12-05 起独立成表（以前寄生在矢量容器 borders.json 的 claims 里）
+PARCEL_NAMES = ROOT / "data" / "map" / "parcel_names.csv"
+PARCEL_NAMES_FIELDS = ["parcel_id", "name", "kind", "terrain", "settlement", "color", "note"]
+
+
+def load_parcel_names() -> dict[int, dict]:
+    """读 parcel_names.csv → {parcel_id: row}。"""
+    out: dict[int, dict] = {}
+    if not PARCEL_NAMES.exists():
+        return out
+    import csv as _csv
+    with PARCEL_NAMES.open(encoding="utf-8-sig", newline="") as fh:
+        for r in _csv.DictReader(fh):
+            try:
+                out[int(r["parcel_id"])] = r
+            except (KeyError, ValueError):
+                continue
+    return out
+
+
+def save_parcel_name(pid: int, **patch) -> None:
+    """upsert 一行（带备份 + 原子写）。"""
+    import csv as _csv
+    rows = load_parcel_names()
+    row = rows.get(pid) or {"parcel_id": str(pid), "name": "", "kind": "",
+                            "terrain": "settlement", "settlement": "", "color": "", "note": ""}
+    for k, v in patch.items():
+        if k in PARCEL_NAMES_FIELDS:
+            row[k] = "" if v is None else str(v)
+    row["parcel_id"] = str(pid)
+    rows[pid] = row
+    bak = ROOT / "data/map/_backup_names"
+    bak.mkdir(parents=True, exist_ok=True)
+    if PARCEL_NAMES.exists():
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        (bak / f"parcel_names-{stamp}.csv").write_bytes(PARCEL_NAMES.read_bytes())
+    tmp = PARCEL_NAMES.with_suffix(".csv.tmp")
+    with tmp.open("w", encoding="utf-8", newline="") as fh:
+        wr = _csv.DictWriter(fh, fieldnames=PARCEL_NAMES_FIELDS)
+        wr.writeheader()
+        for k in sorted(rows):
+            wr.writerow({f: rows[k].get(f, "") for f in PARCEL_NAMES_FIELDS})
+    tmp.replace(PARCEL_NAMES)
 PARCEL_BACKUP = ROOT / "data" / "map" / "_editor" / "_backup"
 ASSETS_MAP = ROOT / "工程" / "src" / "ZhanGuo.Map" / "assets" / "map"
 BORDERS_JSON = ROOT / "data" / "map" / "borders.json"
@@ -115,17 +156,13 @@ def _mtime(path: Path) -> float:
 
 def pipeline_status() -> dict:
     """各步骤是否落后：比较源文件与产物的 mtime。"""
-    borders = _mtime(BORDERS_JSON)
+    borders = _mtime(PARCEL_NAMES)
     data_own = _mtime(PARCEL_OWNERS)
     src = _mtime(ASSETS_MAP / "parcel_source.txt")
     id_bin = _mtime(ASSETS_MAP / "parcel_id_8192.png.bin")
     dist_bin = _mtime(ASSETS_MAP / "parcel_dist_8192.png.bin")
-    asset_own = _mtime(ASSETS_MAP / "parcel_owners.csv")
-    claims = 0
-    try:
-        claims = len(json.loads(BORDERS_JSON.read_text(encoding="utf-8")).get("claims") or [])
-    except Exception:
-        pass
+    asset_own = _mtime(ASSETS_MAP / "parcel_owners.txt")
+    claims = len(load_parcel_names())
     owned = 0
     try:
         import csv
@@ -158,10 +195,9 @@ BAKE_SCRIPTS = {
     "terrain": "bake_terrain_hatch.py",
     "parts": "bake_nation_parts.py",
     "id": "bake_parcel_id.py",
-    "border": "bake_parcel_border.py",
-    "graph": "bake_river_graph.py",
-    "holes": "fix_parcel_holes.py",
-    "names": "split_parcel_names.py",
+    "lakepixels": "bake_lake_pixels.py",
+    "riverpaths": "bake_river_paths.py",
+    "waterpixels": "bake_water_pixels.py",
 }
 WATER_BAK = ROOT / "data" / "map" / "water" / "_backup"
 WATER_BREAKS = ROOT / "data" / "map" / "water" / "water_breaks.json"
@@ -184,27 +220,6 @@ def atomic_write(path: Path, text: str):
 
 
 PIPE = ROOT / "工程" / "tools" / "pipeline"
-def backup_once_per_minute():
-    """同一个分钟内的多次保存只留一份备份，避免刷屏。"""
-    now = time.time()
-    if now - _last_backup[0] < 60:
-        return
-    _last_backup[0] = now
-    if not DATA.exists():
-        return
-    BAKDIR.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    try:
-        (BAKDIR / f"river_segments-{stamp}.json").write_bytes(DATA.read_bytes())
-    except Exception:
-        return
-    files = sorted(BAKDIR.glob("river_segments-*.json"))
-    for old in files[:-KEEP]:
-        try:
-            old.unlink()
-        except Exception:
-            pass
-
 
 class Server(ThreadingHTTPServer):
     # Windows 下 SO_REUSEADDR 会让第二个实例也能绑上同一端口（于是两个服务并存），
@@ -241,7 +256,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/ping"):
             # pid + 脚本 mtime：客户端据此判断"在跑的是不是改代码之前起的老进程"
-            return self._json({"ok": True, "data": str(DATA), "pid": SERVER_PID, "mtime": SERVER_MTIME})
+            return self._json({"ok": True, "pid": SERVER_PID, "mtime": SERVER_MTIME})
         if self.path.startswith("/api/version"):
             return self._json({"stamp": sources_stamp()})
         if self.path.startswith("/api/vector"):
@@ -316,16 +331,10 @@ class Handler(SimpleHTTPRequestHandler):
                 ids = arr[:, :, 0].astype(np.uint16) | (arr[:, :, 1].astype(np.uint16) << 8)
                 uniq, counts = np.unique(ids, return_counts=True)
                 info = {}
-                if BORDERS.exists():
-                    doc = json.loads(BORDERS.read_text(encoding="utf-8"))
-                    for c in doc.get("claims") or []:
-                        try:
-                            pid = int(str(c.get("id", "")).lstrip("pP"))
-                        except ValueError:
-                            continue
-                        info[pid] = {"name": (c.get("name") or "") + (c.get("kind") or ""),
-                                     "terrain": c.get("terrain") or "",
-                                     "settlement": c.get("settlement") or ""}
+                for pid, r in load_parcel_names().items():
+                    info[pid] = {"name": (r.get("name") or "") + (r.get("kind") or ""),
+                                 "terrain": r.get("terrain") or "",
+                                 "settlement": r.get("settlement") or ""}
                 lakes = {}
                 wm = ROOT / "data/map/water/water_meta.csv"
                 if wm.exists():
@@ -434,19 +443,12 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith("/api/parcel/meta"):
             try:
                 out = {"canvas": [9101, 8509], "lakes": [1500, 1530], "parcels": []}
-                if BORDERS.exists():
-                    d = json.loads(BORDERS.read_text(encoding="utf-8"))
-                    out["canvas"] = d.get("canvas") or out["canvas"]
-                    for c in d.get("claims") or []:
-                        pid = (c.get("id") or "").lstrip("pP")
-                        try:
-                            out["parcels"].append({"id": int(pid), "key": c.get("id"),
-                                                   "name": c.get("name") or "",
-                                                   "kind": c.get("kind") or "",
-                                                   "terrain": c.get("terrain") or "settlement",
-                                                   "settlement": c.get("settlement") or ""})
-                        except ValueError:
-                            continue
+                for pid, r in sorted(load_parcel_names().items()):
+                    out["parcels"].append({"id": pid, "key": f"p{pid:04d}",
+                                           "name": r.get("name") or "",
+                                           "kind": r.get("kind") or "",
+                                           "terrain": r.get("terrain") or "settlement",
+                                           "settlement": r.get("settlement") or ""})
                 # 湖泊：地块号 1500+i ↔ water_meta 的 183+i
                 wm = ROOT / "data/map/water/water_meta.csv"
                 if wm.exists():
@@ -529,13 +531,6 @@ class Handler(SimpleHTTPRequestHandler):
                 if not CITY_STATE.exists():
                     return self._json({"state": None})
                 return self._json(json.loads(CITY_STATE.read_text(encoding="utf-8-sig")))
-            except Exception as e:
-                return self._json({"error": str(e)}, 500)
-        if self.path.startswith("/api/load"):
-            if not DATA.exists():
-                return self._json({"version": 3, "canvas": [9101, 8509], "segments": []})
-            try:
-                return self._json(json.loads(DATA.read_text(encoding="utf-8-sig")))
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
         if self.path in ("/", ""):
@@ -778,29 +773,8 @@ class Handler(SimpleHTTPRequestHandler):
                         wr.writerows(rows)
                     return self._json({"ok": True, "id": vid, "name": name, "terrain": "lake",
                                        "settlement": "", "display": name})
-                doc = json.loads(BORDERS.read_text(encoding="utf-8"))
-                claims = doc.get("claims") or []
-                key = f"p{vid:04d}"
-                hit = None
-                for c in claims:
-                    if str(c.get("id", "")).lower() == key:
-                        hit = c
-                        break
-                if hit is None:
-                    hit = {"id": key, "name": name, "kind": kind, "color": "#cccccc",
-                           "terrain": terrain, "ring": [], "holes": [], "area": 0, "seed": [],
-                           "note": "pixel-only"}
-                    claims.append(hit)
-                    doc["claims"] = claims
-                else:
-                    hit["name"] = name
-                    hit["kind"] = kind
-                    hit["terrain"] = terrain
-                    hit["settlement"] = settlement if terrain == "settlement" else ""
-                PARCEL_BAK.mkdir(parents=True, exist_ok=True)
-                stamp = time.strftime("%Y%m%d-%H%M%S")
-                (PARCEL_BAK / f"borders-{stamp}.json").write_bytes(BORDERS.read_bytes())
-                atomic_write(BORDERS, json.dumps(doc, ensure_ascii=False))
+                save_parcel_name(vid, name=name, kind=kind, terrain=terrain,
+                                 settlement=settlement if terrain == "settlement" else "")
                 return self._json({"ok": True, "id": vid, "name": name, "kind": kind,
                                    "terrain": terrain, "settlement": settlement,
                                    "display": name + kind})
@@ -1082,26 +1056,7 @@ class Handler(SimpleHTTPRequestHandler):
                                    "at": time.strftime("%H:%M:%S")})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
-        if not self.path.startswith("/api/save"):
-            return self._json({"error": "not found"}, 404)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(n).decode("utf-8")
-            data = json.loads(raw)
-            if not isinstance(data.get("segments"), list):
-                return self._json({"error": "segments 必须是数组"}, 400)
-            backup_once_per_minute()
-            text = json.dumps(data, ensure_ascii=False, indent=1)
-            atomic_write(DATA, text)
-            segs = len(data["segments"])
-            rivers = len({s.get("river") for s in data["segments"]})
-            self._json({"ok": True, "bytes": len(text.encode("utf-8")),
-                        "segments": segs, "rivers": rivers,
-                        "at": time.strftime("%H:%M:%S")})
-        except json.JSONDecodeError as e:
-            self._json({"error": "JSON 解析失败: %s" % e}, 400)
-        except Exception as e:
-            self._json({"error": str(e)}, 500)
+        return self._json({"error": "not found"}, 404)
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store, max-age=0")
@@ -1129,7 +1084,6 @@ def main():
         raise
 
     print("河流描迹器已启动：", url)
-    print("数据文件：", DATA)
     print("关闭窗口即停止服务（或按 Ctrl+C）")
     if args.open:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()

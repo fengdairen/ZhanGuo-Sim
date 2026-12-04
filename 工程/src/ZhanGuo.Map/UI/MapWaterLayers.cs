@@ -57,67 +57,267 @@ public partial class MapTribeLayer : Node2D
     }
 }
 
-/// <summary>海面及描线只构建一次；缩放由描线材质折算屏幕线宽。</summary>
+/// <summary>海面：由 sea_mask_8192（像素掩码）填色，岸线用 coast_dist_8192 描一道细边。
+/// 2026-12-04 起不再使用矢量 sea_from_coast。</summary>
 public partial class MapSeaLayer : Node2D
 {
     public MapData Data = null!;
-    public float Zoom { get; private set; } = 1;
+    private Sprite2D? _sprite;
+    private ShaderMaterial? _mat;
 
     private static readonly Color Sea = Color.FromHtml("#b8c6cc");
     private static readonly Color SeaEdge = Color.FromHtml("#8ca0aa");
-    private readonly MapGeometryCache _geometry = new();
-    private bool _built;
 
-    public override void _Ready() => Build();
+    private const string Shader = """
+        shader_type canvas_item;
+        render_mode unshaded;
 
-    public void SetZoom(float zoom)
-    {
-        Zoom = Mathf.Max(zoom, MapGeometryCache.MinimumZoom);
-        _geometry.SetZoom(Zoom);
-        Build();
-    }
+        uniform sampler2D sea_mask : filter_linear, repeat_disable;
+        uniform sampler2D coast_dist : filter_linear, repeat_disable;
+        uniform float texel_world = 1.111;
+        uniform float zoom = 1.0;
+        uniform vec3 sea_color = vec3(0.722, 0.776, 0.800);   // #b8c6cc
+        uniform vec3 edge_color = vec3(0.549, 0.627, 0.667);  // #8ca0aa
+        uniform float edge_px = 1.2;
 
-    private void Build()
-    {
-        if (_built || Data == null) return;
-        foreach (var ring in Data.Sea)
-        {
-            if (ring.Length < 3) continue;
-            _geometry.AddPolygon(this, ring, Sea);
-            _geometry.AddStroke(this, ring, SeaEdge, 0, 1.2f, closed: true);
+        void fragment() {
+            float m = texture(sea_mask, UV).r;
+            if (m < 0.08) discard;
+            float e = texture(coast_dist, UV).r;
+            float d = e * e * 16.0 * texel_world;              // 世界 px，到海岸线
+            float aa = max(0.6 / zoom, texel_world * 0.7);
+            float body = smoothstep(0.12, 0.55, m);
+            float halfw = max(edge_px * 0.5, 0.55 / zoom);
+            float edge = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
+            COLOR = vec4(mix(sea_color, edge_color, edge), body);
         }
-        _built = true;
+        """;
+
+    public override void _Ready()
+    {
+        var (mask, dist) = Data.LoadSeaTextures();
+        if (mask == null || dist == null)
+        {
+            GD.PushWarning("缺 sea_mask_8192 / coast_dist_8192：先跑 tools/pipeline/bake_water_pixels.py");
+            return;
+        }
+        _mat = new ShaderMaterial { Shader = new Shader { Code = Shader } };
+        _mat.SetShaderParameter("sea_mask", mask);
+        _mat.SetShaderParameter("coast_dist", dist);
+        _mat.SetShaderParameter("texel_world", Data.Meta.TexelWorld);
+        _mat.SetShaderParameter("zoom", 1.0f);
+        _sprite = new Sprite2D
+        {
+            Texture = WhitePixel(),
+            Centered = false,
+            TextureFilter = CanvasItem.TextureFilterEnum.Linear,
+            TextureRepeat = CanvasItem.TextureRepeatEnum.Disabled,
+            Material = _mat,
+            Scale = Data.Meta.Canvas,
+        };
+        AddChild(_sprite);
     }
 
-    public override void _Notification(int what)
+    public void SetZoom(float z) => _mat?.SetShaderParameter("zoom", Mathf.Max(z, 0.05f));
+
+    internal static Texture2D WhitePixel()
     {
-        if (what == NotificationPredelete) _geometry.Dispose();
+        var img = Image.CreateEmpty(1, 1, false, Image.Format.Rgba8);
+        img.SetPixel(0, 0, new Color(1, 1, 1, 1));
+        return ImageTexture.CreateFromImage(img);
     }
+}
+
+/// <summary>海岸线：只从 coast_dist_8192 描一条屏幕恒定宽度的线（取代矢量 coast_drawn）。</summary>
+public partial class MapCoastLayer : Node2D
+{
+    public MapData Data = null!;
+    private ShaderMaterial? _mat;
+
+    private static readonly Color CoastColor = Color.FromHtml("#40606f");
+
+    private const string Shader = """
+        shader_type canvas_item;
+        render_mode unshaded;
+
+        uniform sampler2D coast_dist : filter_linear, repeat_disable;
+        uniform float texel_world = 1.111;
+        uniform float zoom = 1.0;
+        uniform vec3 color = vec3(0.251, 0.376, 0.435);   // #40606f
+        uniform float width_px = 5.5;
+
+        void fragment() {
+            float e = texture(coast_dist, UV).r;
+            float d = e * e * 16.0 * texel_world;
+            float halfw = max(width_px * 0.5, 0.55 / zoom);
+            float aa = max(0.7 / zoom, texel_world * 0.7);
+            float a = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
+            if (a <= 0.004) discard;
+            COLOR = vec4(color, a * 0.92);
+        }
+        """;
+
+    public override void _Ready()
+    {
+        var (_, dist) = Data.LoadSeaTextures();
+        if (dist == null) return;
+        _mat = new ShaderMaterial { Shader = new Shader { Code = Shader } };
+        _mat.SetShaderParameter("coast_dist", dist);
+        _mat.SetShaderParameter("texel_world", Data.Meta.TexelWorld);
+        _mat.SetShaderParameter("zoom", 1.0f);
+        AddChild(new Sprite2D
+        {
+            Texture = MapSeaLayer.WhitePixel(),
+            Centered = false,
+            TextureFilter = CanvasItem.TextureFilterEnum.Linear,
+            TextureRepeat = CanvasItem.TextureRepeatEnum.Disabled,
+            Material = _mat,
+            Scale = Data.Meta.Canvas,
+        });
+    }
+
+    public void SetZoom(float z) => _mat?.SetShaderParameter("zoom", Mathf.Max(z, 0.05f));
 }
 
 /// <summary>地块界、湖泊、河流、海岸保持式网格；逐河描边→填色的顺序不变。
 /// 缩放只更新共享材质，蝌蚪尾只在 w*z=2 的阈值处切换预建网格。</summary>
+/// <summary>河流：把像素链抽出来的平滑折线画成带状网格（P 社做法：1px 骨架 → 带状 section）。
+/// 顶点沿法向偏移，色带宽度逐点可变（源头收细），fwidth 做屏幕空间抗锯齿，端点天然是平头。</summary>
+public partial class MapRiverLayer : Node2D
+{
+    public MapData Data = null!;
+
+    private static readonly Color RiverColor = Color.FromHtml("#3e7ca6");
+    private static readonly Color RiverRim = Color.FromHtml("#2a5573");   // 河沿：主体色的 ~70%
+    private const float Fringe = 2.0f;          // 世界 px，留给抗锯齿的余量
+
+    private const string Shader = """
+        shader_type canvas_item;
+        render_mode unshaded;
+
+        uniform vec4 river_color : source_color;
+        uniform vec4 rim_color : source_color;   // 河沿：比主体深一点
+        uniform float rim_strength = 0.8;
+
+        varying vec2 band;   // x = 离中线的世界距离, y = 该点的半宽（世界 px）
+
+        void vertex() { band = UV; }
+
+        void fragment() {
+            float off = abs(band.x);
+            float halfw = band.y;
+            float px_world = max(fwidth(band.x), 0.0008);      // 1 屏幕像素 = 多少世界 px
+            float a = clamp((halfw - off) / px_world + 0.5, 0.0, 1.0);
+            if (a <= 0.004) discard;
+
+            // 河沿：在**同一个片元**里从主体色渐变到深色，所以永远不会和色带脱节。
+            // 宽度 = 1 屏幕像素，且不超过半宽的 50%（细河不至于整条变深）。
+            float halfw_px = max(halfw / px_world, 0.5);
+            float rim_px = min(1.0, halfw_px * 0.5);
+            float rim_t = clamp(rim_px / halfw_px, 0.0, 0.9);
+            float t = off / max(halfw, 1e-4);                   // 0 = 中线, 1 = 外沿
+            float rim = smoothstep(1.0 - rim_t, 1.0, t) * rim_strength;
+
+            vec3 col = mix(river_color.rgb, rim_color.rgb, rim);
+            COLOR = vec4(col, river_color.a * a);
+        }
+        """;
+
+    public override void _Ready() => Build();
+
+    private void Build()
+    {
+        if (Data == null) return;
+        var mesh = new ArrayMesh();
+        var verts = new List<Vector3>();
+        var uvs = new List<Vector2>();
+        var idx = new List<int>();
+
+        void EmitStrip(RiverPath path, int from, int to)
+        {
+            var pts = path.Points;
+            if (to - from < 1) return;
+            var baseIdx = verts.Count;
+            for (var i = from; i <= to; i++)
+            {
+                var dirPrev = i > from
+                    ? (pts[i] - pts[i - 1]).Normalized()
+                    : (pts[i + 1] - pts[i]).Normalized();
+                var dirNext = i < to
+                    ? (pts[i + 1] - pts[i]).Normalized()
+                    : dirPrev;
+                var nPrev = new Vector2(-dirPrev.Y, dirPrev.X);
+                var nNext = new Vector2(-dirNext.Y, dirNext.X);
+                var miter = nPrev + nNext;
+                var len = miter.Length();
+                if (len < 1e-4f) miter = nPrev;
+                else miter /= len;
+                // 斜接：法向取相邻两段平均，长度 1/cos(θ/2)，限制在 3 倍以内避免尖角爆开
+                var scale = Mathf.Min(3.0f, 1f / Mathf.Max(0.34f, miter.Dot(nPrev)));
+                var taper = i < path.Taper.Length ? path.Taper[i] : 1f;
+                var halfw = path.Width * 0.5f * Mathf.Max(taper, 0f);
+                var ext = halfw + Fringe;
+                // 位置按斜接放大（scale），但 UV 里存**真实法向距离** ext：
+                // 存放大后的值会让 shader 在拐角把带子裁出缺口（外沿一圈小毛刺）。
+                var off = ext * scale;
+                var p = pts[i];
+                verts.Add(new Vector3(p.X + miter.X * off, p.Y + miter.Y * off, 0));
+                uvs.Add(new Vector2(ext, halfw));
+                verts.Add(new Vector3(p.X - miter.X * off, p.Y - miter.Y * off, 0));
+                uvs.Add(new Vector2(-ext, halfw));
+            }
+            for (var k = baseIdx; k < verts.Count - 2; k += 2)
+            {
+                idx.Add(k); idx.Add(k + 2); idx.Add(k + 1);
+                idx.Add(k + 1); idx.Add(k + 2); idx.Add(k + 3);
+            }
+        }
+
+        foreach (var path in Data.RiverPaths)
+        {
+            var pts = path.Points;
+            if (pts.Length < 2) continue;
+            // 只在极尖的拐角（>135°）把折线切开：切得越碎，重叠的条带越多，
+            // 河沿就会在接缝处冒出小米粒。
+            var start = 0;
+            var cosLimit = Mathf.Cos(Mathf.DegToRad(135));
+            for (var i = 1; i < pts.Length - 1; i++)
+            {
+                var d0 = (pts[i] - pts[i - 1]).Normalized();
+                var d1 = (pts[i + 1] - pts[i]).Normalized();
+                if (d0.Dot(d1) >= cosLimit) continue;
+                EmitStrip(path, start, i);
+                start = i;
+            }
+            EmitStrip(path, start, pts.Length - 1);
+        }
+        if (verts.Count == 0) return;
+
+        using var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = verts.ToArray();
+        arrays[(int)Mesh.ArrayType.TexUV] = uvs.ToArray();
+        arrays[(int)Mesh.ArrayType.Index] = idx.ToArray();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+
+        var mat = new ShaderMaterial { Shader = new Shader { Code = Shader } };
+        mat.SetShaderParameter("river_color", RiverColor);
+        mat.SetShaderParameter("rim_color", RiverRim);
+        AddChild(new MeshInstance2D { Mesh = mesh, Material = mat });
+    }
+}
+
+/// <summary>只剩"地块界"与国界精灵的宿主。河/湖/海岸/海洋全部改由像素 shader 画
+/// （2026-12-04 去矢量：rivers_w / coast_drawn / lakes_drawn / sea_from_coast 停用）。</summary>
 public partial class MapVectorLayer : Node2D
 {
     public MapData Data = null!;
     public float Zoom { get; private set; } = 1;
     public bool ShowBlocks;
-    public bool ShowRivers = true;
-    public bool ShowLakes = true;
-    public bool ShowCoasts = true;
 
     private static readonly Color BlockColor = Color.FromHtml("#8a7a62");
-    private static readonly Color LakeFill = Color.FromHtml("#8ec3d8");
-    private static readonly Color LakeEdge = Color.FromHtml("#3e7ca6");
-    private static readonly Color RiverFill = Color.FromHtml("#3e7ca6");
-    private static readonly Color RiverCase = new(0.478f, 0.353f, 0.227f, 0.55f);  // rgba(122,90,58,.55)
-    private static readonly Color CoastColor = Color.FromHtml("#40606f");
     private readonly MapGeometryCache _geometry = new();
-    private readonly List<(float Width, Node2D Full, Node2D Tapered)> _tailLods = new();
     private Node2D _blocks = null!;
-    private Node2D _lakes = null!;
-    private Node2D _rivers = null!;
-    private Node2D _coasts = null!;
     private bool _built;
 
     public override void _Ready() => Build();
@@ -125,28 +325,16 @@ public partial class MapVectorLayer : Node2D
     public void SetZoom(float zoom)
     {
         zoom = Mathf.Max(zoom, MapGeometryCache.MinimumZoom);
-        var previous = Zoom;
         Zoom = zoom;
         _geometry.SetZoom(zoom);
         Build();
-        if (previous == zoom) return;
-        foreach (var lod in _tailLods)
-        {
-            var tapered = lod.Width * zoom >= 2.0f;
-            if (tapered == (lod.Width * previous >= 2.0f)) continue;
-            lod.Full.Visible = !tapered;
-            lod.Tapered.Visible = tapered;
-        }
     }
 
-    /// <summary>国界插在河流之后、海岸之前：河道不再压掉国界线，
-    /// 沿河国界会以"两岸各一条线、中间夹河道"的形式完整显示。</summary>
     public void AddBorderLayer(Node2D border)
     {
         Build();
         AddChild(border);
         border.ZIndex = 0;
-        if (_rivers != null) MoveChild(border, _rivers.GetIndex() + 1);
     }
 
     public void RefreshVisibility()
@@ -154,57 +342,16 @@ public partial class MapVectorLayer : Node2D
         Build();
         if (!_built) return;
         _blocks.Visible = ShowBlocks;
-        _lakes.Visible = ShowLakes;
-        _rivers.Visible = ShowRivers;
-        _coasts.Visible = ShowCoasts;
     }
 
     private void Build()
     {
         if (_built || Data == null) return;
         _blocks = new Node2D { Name = "Blocks", Visible = ShowBlocks };
-        _lakes = new Node2D { Name = "Lakes", Visible = ShowLakes };
-        _rivers = new Node2D { Name = "Rivers", Visible = ShowRivers };
-        _coasts = new Node2D { Name = "Coasts", Visible = ShowCoasts };
         AddChild(_blocks);
-        AddChild(_lakes);
-        AddChild(_rivers);
-        AddChild(_coasts);
 
         foreach (var line in Data.BlockBorders)
             _geometry.AddStroke(_blocks, line.Points, new Color(BlockColor, 0.45f), 0, 0.9f);
-
-        foreach (var lake in Data.Lakes)
-        {
-            _geometry.AddPolygon(_lakes, lake.Points, LakeFill);
-            _geometry.AddStroke(_lakes, lake.Points, LakeEdge, 2.2f, 0.9f, closed: true);
-        }
-
-        foreach (var river in Data.Rivers)
-        {
-            var full = new Node2D();
-            _rivers.AddChild(full);
-            _geometry.AddStroke(full, river.Points, RiverCase, river.Width + 1.5f, 1.0f);
-            _geometry.AddStroke(full, river.Points, RiverFill, river.Width, 0.8f);
-            if (river.Tails == null) continue;
-
-            var tapered = new Node2D();
-            _rivers.AddChild(tapered);
-            _geometry.AddStroke(tapered, river.BodyPoints, RiverCase, river.Width + 1.5f, 1.0f);
-            foreach (var tail in river.Tails)
-                _geometry.AddPolygon(tapered, tail.CaseRibbon, RiverCase);
-            _geometry.AddStroke(tapered, river.BodyPoints, RiverFill, river.Width, 0.8f);
-            foreach (var tail in river.Tails)
-                _geometry.AddPolygon(tapered, tail.FillRibbon, RiverFill);
-
-            var showTail = river.Width * Zoom >= 2.0f;
-            full.Visible = !showTail;
-            tapered.Visible = showTail;
-            _tailLods.Add((river.Width, full, tapered));
-        }
-
-        foreach (var coast in Data.Coasts)
-            _geometry.AddStroke(_coasts, coast.Points, CoastColor, 5.5f, 1.0f, coast.Closed);
         _built = true;
     }
 

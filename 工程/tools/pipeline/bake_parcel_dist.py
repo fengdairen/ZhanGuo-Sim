@@ -155,32 +155,8 @@ def main() -> int:
     d = np.sqrt(h, out=h)
     np.minimum(d, MAX_D, out=d)
 
-    # ---- 2.7) 河道带：距离场饱和（**默认关闭**，观感已回退；--river-band 打开）----
-    # 打开后：河道带（河宽 + 32 世界 px）的 d 饱和，河附近不再有填充阴影。
-    # 关闭时与原实现逐位一致。
+    # ---- 2.7) 河道带：2026-12-04 去矢量时删掉（原来读 rivers_w.json + river_segments.json）----
     river_band = None
-    seg_path = REPO / "data/map/rivers/river_segments.json"
-    wid_path = REPO / "data/map/vector/rivers_w.json"
-    if args.river_band and seg_path.exists() and wid_path.exists():
-        from PIL import ImageDraw
-        segs_r = json.loads(seg_path.read_text(encoding="utf-8"))["segments"]
-        widths = json.loads(wid_path.read_text(encoding="utf-8"))
-        by_first = {(round(a[1], 1), round(a[2], 1)): float(a[0]) for a in widths if len(a) >= 3}
-        band_img = Image.new("L", (W, H), 0)
-        bdr = ImageDraw.Draw(band_img)
-        for sg in segs_r:
-            pts = [(float(x), float(y)) for x, y in sg["pts"]]
-            if len(pts) < 2:
-                continue
-            ww = by_first.get((round(pts[0][0], 1), round(pts[0][1], 1)), 3.0)
-            bdr.line([(x * scale, y * scale) for x, y in pts], fill=255,
-                     width=max(1, int(round((ww + 32.0) * scale))), joint="curve")
-        river_band = np.asarray(band_img) > 0
-        if river_band.shape == d.shape:
-            d[river_band] = MAX_D
-            print(f"river band saturated {int(river_band.sum())/1e6:.2f} Mpx")
-        else:
-            river_band = None
     enc = np.rint(255.0 * np.sqrt(d / MAX_D)).astype(np.uint8)
     dec = MAX_D * (enc.astype(np.float32) / 255.0) ** 2
     err = np.abs(dec - d)

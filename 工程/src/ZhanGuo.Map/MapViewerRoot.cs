@@ -1,4 +1,4 @@
-using Godot;
+﻿using Godot;
 using ZhanGuo.Map.Runtime;
 using ZhanGuo.Map.UI;
 
@@ -22,15 +22,15 @@ public partial class MapViewerRoot : Control
                 var nationsUsed = data.Owners.Where(o => o != 0).Distinct().Count();
                 GD.Print($"MAP_SMOKE_OK parcels={data.Meta.Parcels} owned={owned} nations_used={nationsUsed} "
                          + $"id={data.Meta.IdSize.X}x{data.Meta.IdSize.Y} texel={data.Meta.TexelWorld:0.0000} "
-                         + $"sea={data.Sea.Count} lakes={data.Lakes.Count} rivers={data.Rivers.Count} "
-                         + $"coast={data.Coasts.Count} cities={data.Cities.Count} nations={data.Nations.Count}");
+                         + $"lakes={data.Lakes.Count} riverLabels={data.RiverLabels.Count} "
+                         + $"cities={data.Cities.Count} nations={data.Nations.Count}");
                 GetTree().Quit(0);
                 return;
             }
 
             // 开关必须在构造 MapView 之前设：它们决定导入期加载哪些纹理
-            if (Array.Exists(args, a => a == "--vector-rivers")) UI.MapView.UsePixelRivers = false;
             if (Array.Exists(args, a => a == "--mask-borders")) UI.MapView.UseDistBorders = false;
+            if (Array.Exists(args, a => a == "--no-rivers")) UI.MapView.ShowRiversOnStart = false;
 
             var view = new MapView(data);
 
@@ -94,8 +94,15 @@ public partial class MapViewerRoot : Control
                     view.CallDeferred("ZoomToSelected");
             }
 
-            var pick = ParsePair(args, "--pick=");
-            if (pick is { } p) view.CallDeferred("PickAtScreen", p.X, p.Y);
+            // --pick=x,y 可以给多次：按顺序模拟连续点击（验证"国→势力→地块"层级用）
+            // 必须排在 --center 之后：CallDeferred 按顺序执行，先移动镜头再点，坐标才对。
+            var pickArgs = new List<Vector2>();
+            foreach (var a in args)
+            {
+                if (!a.StartsWith("--pick=")) continue;
+                var pair = ParsePair(new[] { a }, "--pick=");
+                if (pair is { } pp) pickArgs.Add(pp);
+            }
 
             var hover = ParsePair(args, "--hover=");
             if (hover is { } h) view.CallDeferred("HoverAtScreen", h.X, h.Y);
@@ -117,6 +124,19 @@ public partial class MapViewerRoot : Control
                 }
             }
             if (centerWorld is { } cw) view.CallDeferred("CenterOn", cw, centerZoom);
+
+            // 顺序：镜头 → 初始选择（地块/势力）→ 连续点击 → 清空
+            var parcelArg = ParseString(args, "--parcel=");
+            if (parcelArg != null && int.TryParse(parcelArg, out var pidSel))
+                view.CallDeferred("SetSelectedParcel", pidSel);
+
+            var factionArg = ParseString(args, "--faction=");
+            if (factionArg != null && int.TryParse(factionArg, out var facSel))
+                view.CallDeferred("SelectFaction", facSel);
+
+            foreach (var pp in pickArgs) view.CallDeferred("PickAtScreen", pp.X, pp.Y);
+            if (Array.Exists(args, a => a == "--no-frontier")) view.CallDeferred("SetFrontierBorders", false);
+            if (Array.Exists(args, a => a == "--clear")) view.CallDeferred("ClearSelection");
 
             if (Array.Exists(args, a => a == "--map-shot"))
                 CaptureShot(view, ParseFloat(args, "--zoom=", 0), centerWorld, centerZoom,

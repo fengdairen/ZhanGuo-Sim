@@ -38,14 +38,11 @@ FILES = [
     "map/ownership.csv",
     "map/economy.csv",
     "map/nations.json",
-    "map/faces.json",
-    "map/borders.json",
-    "map/vector/rivers_w.json",
-    "map/vector/rivers_src.json",
-    "map/vector/river_labels.json",
-    "map/vector/lakes_drawn.json",
-    "map/vector/coast_drawn.json",
-    "map/vector/sea_from_coast.json",
+    "map/parcel_names.csv",
+    # 2026-12-04 去矢量：rivers_w / rivers_src / river_labels / lakes_drawn / coast_drawn /
+    # sea_from_coast 全部退役。河湖海岸与海面都由 water_id + 烘焙出的像素纹理驱动。
+    # 2026-12-05：地块名字/类别/地形独立成表 parcel_names.csv；borders.json / faces.json
+    # （矢量环）已删除，不再同步。
 ]
 
 

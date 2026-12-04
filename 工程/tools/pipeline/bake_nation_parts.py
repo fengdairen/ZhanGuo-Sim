@@ -33,7 +33,7 @@ from PIL import Image
 REPO = Path(__file__).resolve().parents[3]
 A = REPO / "工程/src/ZhanGuo.Map/assets/map"
 IDS = A / "parcel_id_8192.png.bin"
-OWNERS = A / "parcel_owners.csv"
+OWNERS = A / "parcel_owners.txt"
 NATIONS = A / "nations.txt"
 OUT = A / "nation_parts.json"
 REPORT = REPO / "dist/map-parcels/nation_parts_report.txt"

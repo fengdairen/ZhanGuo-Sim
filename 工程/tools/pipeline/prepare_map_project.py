@@ -16,12 +16,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-GAME = ROOT / "工程" / "src/ZhanGuo.Game"
 MAP = ROOT / "工程" / "src/ZhanGuo.Map"
 
-SHARED = [
+# 字体与山地是"不进库"的大件，必须本机已存在（旧 ZhanGuo.Game 工程已删）
+REQUIRED = [
     "assets/fonts/NotoSerifSC-VF.ttf",
-    "assets/fonts/OFL.txt",
     "assets/map/mount.webp.bin",
 ]
 
@@ -33,17 +32,7 @@ def main() -> int:
         check=True,
     )
 
-    copied = 0
-    for rel in SHARED:
-        src = GAME / rel
-        dst = MAP / rel
-        if not src.exists():
-            print(f"MISSING {rel}（旧工程也没有，需手动放置）")
-            continue
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        if not dst.exists() or dst.stat().st_size != src.stat().st_size:
-            shutil.copy2(src, dst)
-            copied += 1
+    missing = [rel for rel in REQUIRED if not (MAP / rel).exists()]
 
     # 国名用的隶书：系统里有就拷一份（不随仓库分发，assets/fonts 是 ignored）
     lishu = MAP / "assets/fonts/SimLi.ttf"
@@ -63,13 +52,15 @@ def main() -> int:
         subprocess.run([sys.executable, str(ROOT / "工程" / "tools/pipeline/bake_silk_texture.py")], check=False)
 
     # 烘焙产物必须已存在，否则运行期会在 MapData.Load 里报缺文件
-    need = ["parcel_id_8192.png.bin", "parcel_dist_8192.png.bin", "parcel_owners.csv", "nations.txt",
-            "nation_centroids.csv"]
-    missing = [n for n in need if not (MAP / "assets/map" / n).exists()]
+    need = ["parcel_id_8192.png.bin", "parcel_dist_8192.png.bin", "parcel_owners.txt", "nations.txt",
+            "nation_centroids.txt", "lake_centroids.txt", "river_paths.txt", "river_labels.txt",
+            "sea_mask_8192.png.bin", "coast_dist_8192.png.bin", "lake_dist_8192.png.bin"]
+    baked_missing = [n for n in need if not (MAP / "assets/map" / n).exists()]
 
-    print(f"prepare_map_project: assets copied={copied} data_synced=True baked_missing={missing}")
-    if missing:
-        print("  先跑 bake_parcel_id.py / bake_parcel_dist.py / derive_parcel_owners.py")
+    print(f"prepare_map_project: 缺字体/山地={missing}  data_synced=True  缺烘焙产物={baked_missing}")
+    if baked_missing:
+        print("  按 docs/02 的烘焙顺序补齐（bake_parcel_id / bake_parcel_dist / derive_parcel_owners / "
+              "bake_lake_pixels / bake_river_paths / bake_water_pixels）")
     return 0
 
 

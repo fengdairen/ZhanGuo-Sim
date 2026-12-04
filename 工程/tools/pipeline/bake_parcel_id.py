@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """P1 烘焙（第 1 步）：地块 ID 图 —— 位图只记“第几号地块”，不记归属。
 
-输入  data/map/borders.json 的 claims（编辑器生成的已闭合地块：id/ring/holes/area/terrain）
+输入  data/map/parcel_names.csv（编辑器写的 id/名字/类别/地形）与 parcel_id_8192 像素图
 输出  src/ZhanGuo.Map/assets/map/parcel_id_8192.png.bin   RG8，PNG La8 编码（L = id & 0xFF, A = id >> 8）
       src/ZhanGuo.Map/assets/map/parcel_palette_2048.txt 2048×1 RGBA8，索引 = 地块号（调试/一览用）
       src/ZhanGuo.Map/assets/map/parcel_colors.csv       id,name,hex 清单
@@ -34,7 +34,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 REPO = Path(__file__).resolve().parents[3]
-BORDERS = REPO / "data/map/borders.json"
+PARCEL_NAMES = REPO / "data/map/parcel_names.csv"
 OUT_ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 OUT_VISUAL = REPO / "dist/map-parcels"
 FONT = REPO / "工程" / "src/ZhanGuo.Game/assets/fonts/NotoSerifSC-VF.ttf"
@@ -47,33 +47,57 @@ EXTENT_MAX = 4096
 
 
 LAKE_ID_BASE = 1500          # 湖泊占用 1500 起的号段（<2048，调色板能容纳）
-LAKE_PATH = REPO / "data/map/vector/lakes_drawn.json"
+LAKE_LO, LAKE_HI = 183, 213  # water_id 里湖的号段（像素真相）
 
 
-def load_lakes():
-    """湖泊多边形：用户画地块时不管湖，这里把湖当成"不可画"的地块盖上去。"""
-    if not LAKE_PATH.exists():
+def load_lake_masks(id_size, canvas):
+    """湖面像素（water_id 183..213）→ 地块号 1500+i。
+
+    地块图里的湖号只用于**点击拾取**（点湖能拿到这个湖的身份），画湖由 water_id 负责；
+    形状直接照抄像素，保证点得到的地方就是看到的湖面。
+    """
+    path = OUT_ASSETS / "water_id_8192.png.bin"
+    if not path.exists():
+        print("  （没有 water_id_8192，跳过湖地块）")
         return []
-    raw = json.loads(LAKE_PATH.read_text(encoding="utf-8"))
+    water = np.asarray(Image.open(path), dtype=np.uint16)
     out = []
-    for i, item in enumerate(raw):
-        ring = (item.get("ring") or item.get("pts")) if isinstance(item, dict) else item
-        if not ring or len(ring) < 3:
+    for i in range(LAKE_HI - LAKE_LO + 1):
+        m = water == (LAKE_LO + i)
+        if not m.any():
             continue
-        if ring and isinstance(ring[0], (int, float)):      # 扁平 [x0,y0,x1,y1,...]
-            ring = list(zip(ring[0::2], ring[1::2]))
-        out.append({"id": LAKE_ID_BASE + i, "name": item.get("name", "湖") if isinstance(item, dict) else "湖",
-                    "ring": ring})
+        im = Image.fromarray((m * 255).astype(np.uint8), "L").resize(id_size, Image.BILINEAR)
+        out.append((LAKE_ID_BASE + i, np.asarray(im) > 110))
     return out
 
 
-def load_claims(require_ring: bool = True) -> tuple[list[dict], tuple[int, int]]:
-    """require_ring=False：只取身份（id/名字/类别/地形），给只刷名字/调色板用。
-    画 ID 图那条路必须要有 ring——新建地块是 ring=[] 的"像素桩"。"""
-    d = json.loads(BORDERS.read_text(encoding="utf-8"))
-    claims = [c for c in d.get("claims") or [] if (c.get("ring") or not require_ring)]
-    canvas = tuple(d.get("canvas") or (9101, 8509))
-    return claims, canvas  # type: ignore[return-value]
+def load_claims(require_ring: bool = False) -> tuple[list[dict], tuple[int, int]]:
+    """地块清单：读 parcel_names.csv（id/名字/类别/地形）。
+
+    矢量环已在 2026-12-05 删除，ID 图只能由诸侯编辑器的地块编辑器写，
+    所以 require_ring=True 现在直接报错，不再有"从矢量重画"这条路。
+    """
+    if require_ring:
+        raise SystemExit("矢量地块环已删除：ID 图只能由诸侯编辑器的地块编辑器写。")
+    import csv
+    out: list[dict] = []
+    if PARCEL_NAMES.exists():
+        with PARCEL_NAMES.open(encoding="utf-8-sig", newline="") as fh:
+            for r in csv.DictReader(fh):
+                try:
+                    pid = int(r["parcel_id"])
+                except (KeyError, ValueError):
+                    continue
+                out.append({
+                    "id": f"p{pid:04d}",
+                    "name": r.get("name") or "",
+                    "kind": r.get("kind") or "",
+                    "terrain": r.get("terrain") or "settlement",
+                    "settlement": r.get("settlement") or "",
+                    "color": r.get("color") or "#cccccc",
+                    "ring": [], "holes": [], "area": 0,
+                })
+    return out, (9101, 8509)
 
 
 def pid_of(c: dict) -> int:
@@ -182,7 +206,7 @@ def write_palette(claims: list[dict], max_id: int = 2048) -> None:
             dr.point((pid, 0), fill=parcel_color(pid) + (255,))
     pal.save(OUT_ASSETS / "parcel_palette_2048.txt", format="PNG")
 
-    with (OUT_ASSETS / "parcel_colors.csv").open("w", encoding="utf-8", newline="") as f:
+    with (OUT_ASSETS / "parcel_colors.txt").open("w", encoding="utf-8", newline="") as f:
         wr = csv.writer(f)
         wr.writerow(["parcel_id", "name", "hex"])
         for c in sorted(claims, key=pid_of):
@@ -375,17 +399,21 @@ def main() -> int:
     existing = OUT_ASSETS / f"parcel_id_{args.id_width}.png.bin"
     if existing.exists() and not args.redraw:
         print("[guard] parcel_id 已存在，按“像素即真相”跳过重画。")
-        print("        只刷新名字/调色板（parcel_colors.csv）。要从 claims 重画加 --redraw。")
+        print("        只刷新名字/调色板（parcel_colors.txt）。")
         _claims, _canvas = load_claims(require_ring=False)
         if _claims:
             write_palette(_claims)
-            print(f"        已刷新 parcel_colors.csv（{len(_claims)} 条，名字按双名法合成）")
+            print(f"        已刷新 parcel_colors.txt（{len(_claims)} 条，名字按双名法合成）")
         return 0
+
+    if args.redraw:
+        raise SystemExit("--redraw 已废弃：矢量地块环已删除，ID 图只能由诸侯编辑器写。")
+
+    # 走到这里说明 ID 图不存在 —— 没有矢量来源，只能让编辑器先画出来
+    raise SystemExit("parcel_id 不存在：先在诸侯编辑器里画地块（像素即真相），本脚本只刷新名字/调色板。")
 
     t0 = time.time()
     claims, canvas = load_claims()
-    if not claims:
-        raise SystemExit("no claims in borders.json")
     id_size = (args.id_width, round(canvas[1] * args.id_width / canvas[0]))
 
     OUT_ASSETS.mkdir(parents=True, exist_ok=True)
@@ -393,14 +421,14 @@ def main() -> int:
 
     # 1) ID 图（RG8）——先地块，再把湖泊盖上去
     img = draw_parcels(claims, id_size, canvas, colorize=False)
-    lakes = load_lakes()
+    lakes = load_lake_masks(id_size, canvas)
     if lakes:
-        s_id = id_size[0] / canvas[0]
-        dr = ImageDraw.Draw(img)
-        for lk in lakes:
-            pts = [(round(x * s_id), round(y * s_id)) for x, y in lk["ring"]]
-            dr.polygon(pts, fill=(lk["id"] & 0xFF, lk["id"] >> 8))
-        print(f"lakes baked {len(lakes)} (id {LAKE_ID_BASE}..)")
+        arr = np.asarray(img).copy()
+        for lid, mask in lakes:
+            arr[mask, 0] = lid & 0xFF
+            arr[mask, 1] = lid >> 8
+        img = Image.fromarray(arr, "LA")
+        print(f"lakes baked {len(lakes)} (id {LAKE_ID_BASE}.., 形状来自 water_id)")
     raw = _png_bytes(img)
     (OUT_ASSETS / "parcel_id_8192.png.bin").write_bytes(raw)
     print(f"parcel_id {id_size[0]}x{id_size[1]}  png={len(raw)/1e6:.2f} MB  {time.time()-t0:.1f}s")
@@ -429,8 +457,8 @@ def main() -> int:
 
     # 1b) 记下源文件哈希：启动台靠它判断"地块改过、图没重烘"（mtime 会被无关操作碰到）
     (OUT_ASSETS / "parcel_source.txt").write_text(
-        json.dumps({"source": "data/map/borders.json",
-                    "sha256": hashlib.sha256(BORDERS.read_bytes()).hexdigest(),
+        json.dumps({"source": "data/map/parcel_names.csv",
+                    "sha256": hashlib.sha256(PARCEL_NAMES.read_bytes()).hexdigest(),
                     "parcels": len(claims),
                     "generatedAt": time.strftime("%Y-%m-%dT%H:%M:%S")},
                    ensure_ascii=False, indent=1),

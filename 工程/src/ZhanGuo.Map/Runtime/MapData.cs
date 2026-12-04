@@ -85,6 +85,16 @@ public sealed class RiverTail
     public Vector2[] FillRibbon = System.Array.Empty<Vector2>();
 }
 
+public sealed class RiverPath
+{
+    public int Id;
+    public string Name = "";
+    public float Width;
+    public Vector2[] Points = System.Array.Empty<Vector2>();
+    /// <summary>每点的宽度系数：源头 0 → 满宽 1，河口/汇流恒为 1。</summary>
+    public float[] Taper = System.Array.Empty<float>();
+}
+
 public sealed class LakeGeo
 {
     public string Id = "";
@@ -181,10 +191,12 @@ public sealed class MapData
     /// <summary>地块轮廓（parcel_rings.json）。</summary>
     public List<ParcelShape> ParcelShapes { get; } = new();
 
-    public List<Vector2[]> Sea { get; }
+    /// <summary>河流：从 water_id 的像素链抽出的平滑折线（bake_river_paths.py）。
+    /// 画成带状网格，不再走距离场 —— 距离场只能表达"离骨架多远"，骨架的像素台阶会变成折角。</summary>
+    public List<RiverPath> RiverPaths { get; } = new();
+
+    /// <summary>湖（只用于湖名：锚点由 bake_lake_pixels.py 按像素质心写 lake_centroids.txt）。</summary>
     public List<LakeGeo> Lakes { get; }
-    public List<RiverGeo> Rivers { get; }
-    public List<CoastGeo> Coasts { get; }
     public List<CityGeo> Cities { get; }
     public List<RiverLabel> RiverLabels { get; }
     public List<TribeGeo> Tribes { get; }
@@ -193,7 +205,7 @@ public sealed class MapData
     public const int OwnershipSize = 4096;
 
     private MapData(ParcelMeta meta, List<NationInfo> nations, byte[] owners,
-        List<Vector2[]> sea, List<LakeGeo> lakes, List<RiverGeo> rivers, List<CoastGeo> coasts,
+        List<LakeGeo> lakes,
         List<CityGeo> cities, List<RiverLabel> riverLabels, List<TribeGeo> tribes,
         Dictionary<int, string> parcelNames, List<NationSpot> nationSpots, List<ParcelShape> parcelShapes)
     {
@@ -201,10 +213,7 @@ public sealed class MapData
         Owners = owners;
         Nations = nations;
         foreach (var n in nations) ByIndex[n.Index] = n;
-        Sea = sea;
         Lakes = lakes;
-        Rivers = rivers;
-        Coasts = coasts;
         Cities = cities;
         RiverLabels = riverLabels;
         Tribes = tribes;
@@ -225,20 +234,17 @@ public sealed class MapData
         var nationParts = ReadNationParts();
         var parcelShapes = ReadParcelShapes();
         parcelShapes = parcelShapes;
-        var sea = ReadSea();
         var lakes = ReadLakes();
-        var rivers = ReadRivers();
-        var coasts = ReadCoasts();
         var cities = ReadCities();
         var riverLabels = ReadRiverLabels();
         var tribes = ReadTribes();
-
         GD.Print($"MAP_DATA canvas={meta.Canvas} id={meta.IdSize} parcels={meta.Parcels} "
-                 + $"nations={nations.Count} owned={CountOwned(owners)} sea={sea.Count} lakes={lakes.Count} "
-                 + $"rivers={rivers.Count} coast={coasts.Count} cities={cities.Count} riverLabels={riverLabels.Count} "
+                 + $"nations={nations.Count} owned={CountOwned(owners)} lakes={lakes.Count} "
+                 + $"cities={cities.Count} riverLabels={riverLabels.Count} "
                  + $"tribes={tribes.Count}");
-        var data = new MapData(meta, nations, owners, sea, lakes, rivers, coasts, cities, riverLabels, tribes, parcelNames, nationSpots, parcelShapes);
+        var data = new MapData(meta, nations, owners, lakes, cities, riverLabels, tribes, parcelNames, nationSpots, parcelShapes);
         data.NationParts.AddRange(nationParts);
+        data.RiverPaths.AddRange(ReadRiverPaths());
         return data;
     }
 
@@ -271,7 +277,8 @@ public sealed class MapData
     }
 
     /// <summary>河流像素渲染用：水图 id / 距离场 / 最近河号 / 宽度 LUT（后三张由 bake_river_pixels.py 烘）。</summary>
-    public (Texture2D? Id, Texture2D? Dist, Texture2D? Nearest, Texture2D? Width) LoadRiverPixelTextures()
+    public (Texture2D? Id, Texture2D? Dist, Texture2D? Nearest, Texture2D? Width,
+            Texture2D? Taper, Texture2D? Cap) LoadRiverPixelTextures()
     {
         Texture2D? Load(string rel)
         {
@@ -287,7 +294,26 @@ public sealed class MapData
         return (Load("water_id_8192.png.bin"),
                 Load("river_dist_8192.png.bin"),
                 Load("river_nearest_8192.png.bin"),
-                Load("river_width_256.png.bin"));
+                Load("river_width_256.png.bin"),
+                Load("river_taper_8192.png.bin"),
+                Load("river_cap_8192.png.bin"));
+    }
+
+    /// <summary>湖泊像素渲染要的两张图：水图（183–213 判湖）+ 湖岸距离场（抗锯齿与描边）。</summary>
+    public (Texture2D? WaterId, Texture2D? LakeDist) LoadLakePixelTextures()
+    {
+        Texture2D? Load(string rel)
+        {
+            var path = "res://assets/map/" + rel;
+            if (!Godot.FileAccess.FileExists(path)) return null;
+            var image = DecodePng(path);
+            if (image == null) return null;
+            if (image.GetFormat() != Image.Format.R8) image.Convert(Image.Format.R8);
+            var tex = ImageTexture.CreateFromImage(image);
+            image.Dispose();
+            return tex;
+        }
+        return (Load("water_id_8192.png.bin"), Load("lake_dist_8192.png.bin"));
     }
 
     /// <summary>山地斜线掩码（R8）：EU4 风格粗斜线，只覆盖 mountain 地块。</summary>
@@ -427,7 +453,7 @@ public sealed class MapData
     private static byte[] ReadOwners()
     {
         var owners = new byte[OwnershipSize];
-        var rows = Csv.Parse(ReadText("res://assets/map/parcel_owners.csv"));
+        var rows = Csv.Parse(ReadText("res://assets/map/parcel_owners.txt"));
         if (rows.Count == 0) return owners;
         var h = Csv.Header(rows[0]);
         foreach (var r in rows.Skip(1))
@@ -443,7 +469,7 @@ public sealed class MapData
     private static Dictionary<int, string> ReadParcelNames()
     {
         var map = new Dictionary<int, string>();
-        var rows = Csv.Parse(ReadText("res://assets/map/parcel_colors.csv"));
+        var rows = Csv.Parse(ReadText("res://assets/map/parcel_colors.txt"));
         if (rows.Count == 0) return map;
         var h = Csv.Header(rows[0]);
         foreach (var r in rows.Skip(1))
@@ -460,7 +486,7 @@ public sealed class MapData
     private static byte[] ReadFactionOwners()
     {
         var arr = new byte[OwnershipSize];
-        var path = "res://assets/map/faction_owners.csv";
+        var path = "res://assets/map/faction_owners.txt";
         if (!Godot.FileAccess.FileExists(path)) return arr;
         var rows = Csv.Parse(Godot.FileAccess.GetFileAsString(path));
         if (rows.Count == 0) return arr;
@@ -480,7 +506,7 @@ public sealed class MapData
         var path = "res://assets/map/factions.txt";
         if (!Godot.FileAccess.FileExists(path)) return list;
         var spots = new Dictionary<int, (Vector2 Center, float Area)>();
-        var cpath = "res://assets/map/faction_centroids.csv";
+        var cpath = "res://assets/map/faction_centroids.txt";
         if (Godot.FileAccess.FileExists(cpath))
         {
             var rows = Csv.Parse(Godot.FileAccess.GetFileAsString(cpath));
@@ -517,6 +543,10 @@ public sealed class MapData
     }
 
     /// <summary>势力归属纹理（4096×1 R8）。</summary>
+    /// <summary>地块 → 地方势力 index（0 = 直属国家）。</summary>
+    public byte FactionOfParcel(int pid) =>
+        pid > 0 && pid < FactionOwners.Length ? FactionOwners[pid] : (byte)0;
+
     public Texture2D LoadFactionOwnersTexture()
     {
         var image = Image.CreateFromData(OwnershipSize, 1, false, Image.Format.R8, FactionOwners);
@@ -573,7 +603,7 @@ public sealed class MapData
     private static List<NationSpot> ReadNationSpots()
     {
         var list = new List<NationSpot>();
-        var rows = Csv.Parse(ReadText("res://assets/map/nation_centroids.csv"));
+        var rows = Csv.Parse(ReadText("res://assets/map/nation_centroids.txt"));
         if (rows.Count == 0) return list;
         var h = Csv.Header(rows[0]);
         foreach (var r in rows.Skip(1))
@@ -594,85 +624,48 @@ public sealed class MapData
         return list;
     }
 
-    private static List<CoastGeo> ReadCoasts()
+    private (Texture2D? SeaMask, Texture2D? CoastDist)? _seaTexCache;
+
+    /// <summary>海面与海岸线的像素纹理（bake_water_pixels.py）：sea_mask 填色、coast_dist 描边。
+    /// 矢量 sea_from_coast / coast_drawn 已于 2026-12-04 退役。两张图各 ~63 MB，只加载一次。</summary>
+    public (Texture2D? SeaMask, Texture2D? CoastDist) LoadSeaTextures()
     {
-        using var doc = JsonDocument.Parse(ReadText("res://data/map/vector/coast_drawn.txt"));
-        var list = new List<CoastGeo>();
-        foreach (var e in doc.RootElement.EnumerateArray())
+        if (_seaTexCache is { } cached) return cached;
+        Texture2D? Load(string rel)
         {
-            var pts = ReadFlatPairs(e.GetProperty("pts"));
-            if (pts.Length >= 2)
-            {
-                list.Add(new CoastGeo
-                {
-                    Id = Str(e, "id"),
-                    Closed = e.TryGetProperty("closed", out var c) && c.ValueKind == JsonValueKind.True,
-                    Points = pts,
-                });
-            }
+            var path = "res://assets/map/" + rel;
+            if (!Godot.FileAccess.FileExists(path)) return null;
+            var image = DecodePng(path);
+            if (image == null) return null;
+            if (image.GetFormat() != Image.Format.R8) image.Convert(Image.Format.R8);
+            var tex = ImageTexture.CreateFromImage(image);
+            image.Dispose();
+            return tex;
         }
-        return list;
+        var result = (Load("sea_mask_8192.png.bin"), Load("coast_dist_8192.png.bin"));
+        _seaTexCache = result;
+        return result;
     }
 
-    private static List<Vector2[]> ReadSea()
-    {
-        using var doc = JsonDocument.Parse(ReadText("res://data/map/vector/sea_from_coast.txt"));
-        var list = new List<Vector2[]>();
-        foreach (var ring in doc.RootElement.EnumerateArray())
-        {
-            var pts = ReadPoints(ring);
-            if (pts.Length >= 3) list.Add(pts);
-        }
-        return list;
-    }
-
+    /// <summary>湖名锚点：由 bake_lake_pixels.py 按像素质心算出（矢量环已废弃，不再作真相）。</summary>
     private static List<LakeGeo> ReadLakes()
     {
-        using var doc = JsonDocument.Parse(ReadText("res://data/map/vector/lakes_drawn.txt"));
         var list = new List<LakeGeo>();
-        foreach (var e in doc.RootElement.EnumerateArray())
+        var rows = Csv.Parse(ReadText("res://assets/map/lake_centroids.txt"));
+        if (rows.Count == 0) return list;
+        var h = Csv.Header(rows[0]);
+        foreach (var r in rows.Skip(1))
         {
-            var pts = ReadFlatPairs(e.GetProperty("pts"));
-            if (pts.Length >= 3)
+            var name = Csv.Get(r, h, "name");
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            list.Add(new LakeGeo
             {
-                list.Add(new LakeGeo
-                {
-                    Id = Str(e, "id"),
-                    Name = Str(e, "name"),
-                    Center = e.TryGetProperty("cx", out var cx) && e.TryGetProperty("cy", out var cy)
-                        ? new Vector2((float)cx.GetDouble(), (float)cy.GetDouble())
-                        : pts[0],
-                    Points = pts,
-                });
-            }
+                Id = Csv.Get(r, h, "id"),
+                Name = name,
+                Center = new Vector2((float)Csv.Num(r, h, "x"), (float)Csv.Num(r, h, "y")),
+                Points = System.Array.Empty<Vector2>(),
+            });
         }
-        return list;
-    }
-
-    private static List<RiverGeo> ReadRivers()
-    {
-        using var doc = JsonDocument.Parse(ReadText("res://data/map/vector/rivers_w.txt"));
-        var list = new List<RiverGeo>();
-        foreach (var e in doc.RootElement.EnumerateArray())
-        {
-            if (e.ValueKind != JsonValueKind.Array || e.GetArrayLength() < 3) continue;
-            var width = (float)e[0].GetDouble();
-            var pts = ReadFlatPairs(e, 1);
-            if (pts.Length >= 2) list.Add(new RiverGeo { Width = width, Points = pts });
-        }
-        try
-        {
-            using var sdoc = JsonDocument.Parse(ReadText("res://data/map/vector/rivers_src.txt"));
-            var flags = new List<int>();
-            foreach (var s in sdoc.RootElement.EnumerateArray())
-                if (s.ValueKind == JsonValueKind.Number) flags.Add(s.GetInt32());
-            for (var i = 0; i < list.Count && i < flags.Count; i++) list[i].SourceEnd = flags[i];
-        }
-        catch
-        {
-            // 旧快照没有 rivers_src.txt：全部不剪尾
-        }
-        BuildRiverTails(list);
         return list;
     }
 
@@ -697,19 +690,52 @@ public sealed class MapData
         return list;
     }
 
+    /// <summary>河流折线（bake_river_paths.py）：像素链 → Chaikin 平滑 → RDP 抽稀，画布坐标。</summary>
+    private static List<RiverPath> ReadRiverPaths()
+    {
+        var list = new List<RiverPath>();
+        var path = "res://assets/map/river_paths.txt";
+        if (!Godot.FileAccess.FileExists(path)) return list;
+        using var doc = JsonDocument.Parse(Godot.FileAccess.GetFileAsString(path));
+        if (!doc.RootElement.TryGetProperty("paths", out var paths)) return list;
+        foreach (var e in paths.EnumerateArray())
+        {
+            var pts = ReadPoints(e.GetProperty("pts"));
+            if (pts.Length < 2) continue;
+            var taper = new float[pts.Length];
+            var t = e.GetProperty("taper");
+            for (var i = 0; i < taper.Length && i < t.GetArrayLength(); i++)
+                taper[i] = (float)t[i].GetDouble();
+            list.Add(new RiverPath
+            {
+                Id = Int(e, "id"),
+                Name = Str(e, "name"),
+                Width = (float)e.GetProperty("width").GetDouble(),
+                Points = pts,
+                Taper = taper,
+            });
+        }
+        return list;
+    }
+
+    /// <summary>河名锚点：由 bake_river_pixels.py 按像素算（贴着河道像素，坐标已换成画布系）。</summary>
     private static List<RiverLabel> ReadRiverLabels()
     {
-        using var doc = JsonDocument.Parse(ReadText("res://data/map/vector/river_labels.txt"));
         var list = new List<RiverLabel>();
-        foreach (var e in doc.RootElement.EnumerateArray())
+        var rows = Csv.Parse(ReadText("res://assets/map/river_labels.txt"));
+        if (rows.Count == 0) return list;
+        var h = Csv.Header(rows[0]);
+        foreach (var r in rows.Skip(1))
         {
+            var name = Csv.Get(r, h, "name");
+            if (string.IsNullOrWhiteSpace(name)) continue;
             list.Add(new RiverLabel
             {
-                Name = Str(e, "name"),
-                Pos = new Vector2((float)e.GetProperty("x").GetDouble(), (float)e.GetProperty("y").GetDouble()),
-                Rank = Int(e, "rank"),
-                Water = Int(e, "water"),
-                Len = (float)(e.TryGetProperty("len", out var l) ? l.GetDouble() : 0),
+                Name = name,
+                Pos = new Vector2((float)Csv.Num(r, h, "x"), (float)Csv.Num(r, h, "y")),
+                Rank = (int)Csv.Num(r, h, "rank"),
+                Water = (int)Csv.Num(r, h, "water"),
+                Len = (float)Csv.Num(r, h, "len"),
             });
         }
         return list;

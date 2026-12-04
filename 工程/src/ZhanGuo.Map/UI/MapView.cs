@@ -44,6 +44,10 @@ public partial class MapView : Control
         uniform sampler2D parcel_palette : filter_nearest, repeat_disable;
         uniform bool debug_parcels = false;
         uniform bool fast_fill = false;
+        uniform int selected_parcel = 0;   // 二级选择：当前高亮的地块号（0 = 无）
+        uniform int hl_level = 0;          // 当前层级：0 无 / 1 国 / 2 势力 / 3 地块
+        uniform float faction_vis = 1.0;   // 势力色偏移可见度（拉远=0）
+        uniform int selected_faction = 0;  // 地方势力：当前选中的势力 index（0 = 无）
         uniform vec2 map_size = vec2(8192.0, 7659.0);
         uniform float texel_world = 1.1109;
         uniform float fill_alpha = 0.12;
@@ -112,37 +116,255 @@ public partial class MapView : Control
             float r = texture(parcel_dist, UV).r;
             float d = 32.0 * r * r * texel_world;
             float inner = 1.0 - clamp(d / max(shade_width, 0.5), 0.0, 1.0);
-            rgb = mix(rgb, vec3(0.22, 0.16, 0.11), inner * shade_strength * (1.0 - flat_fill));
 
             int pc = parcel_at(UV);
+            int fpc = faction_of(pc);
             int n0 = nation_of(pc);
-            int f0 = faction_mode ? faction_of(pc) : 0;
-            float sel = (n0 > 0 && n0 == selected_nation) ? 1.0 : 0.0;
+
+            // 三级选中：国 / 地方势力 / 地块。整片提亮，并且**不再做旧**——
+            // 否则每块地自己的边缘阴影会在高亮片里透出来，看着像蜂窝。
+            // 只高亮"当前层级"：地块 > 势力 > 国，互不叠加（否则会出现
+            // "选了 A 势力、点了别处的直辖地块，A 势力还亮着"的错乱）
+            float hl = 0.0;
+            if (hl_level == 1 && selected_nation > 0 && n0 == selected_nation) hl = 0.30;
+            if (hl_level == 2 && selected_faction > 0 && fpc == selected_faction) hl = 0.52;
+            if (hl_level == 3 && selected_parcel > 0 && pc == selected_parcel) hl = 0.85;
+
+            rgb = mix(rgb, vec3(0.22, 0.16, 0.11),
+                      inner * shade_strength * (1.0 - flat_fill) * (1.0 - hl));
+            // 地方势力：颜色仍是国家的，只往该势力的色偏移一点点，隐约能看出归属
+            if (fpc > 0) {
+                vec3 fc = texture(faction_palette, vec2((float(fpc) + 0.5) / 256.0, 0.5)).rgb;
+                rgb = mix(rgb, fc, 0.10 * (0.30 + 0.70 * faction_vis));   // 远看只剩 3% 色差，不再是拼贴
+            }
+            rgb = mix(rgb, vec3(1.0, 0.98, 0.92), hl);
+
             float hov = (n0 > 0 && n0 == hover_nation) ? 1.0 : 0.0;
             float base_alpha = debug_parcels ? 0.55 : fill_alpha;
             // flat_fill=1（拉远）：整块纯国色，不留内侧渐变与边缘阴影；
             // flat_fill=0（推近）：原来的"纸面填充 + 边缘做旧"。
             float alpha = mix(base_alpha * (w * 0.25), base_alpha, flat_fill)
-                        + inner * 0.14 * (1.0 - flat_fill) + sel * 0.06 + hov * 0.04;
+                        + inner * 0.14 * (1.0 - flat_fill) * (1.0 - hl) + hov * 0.04;
+            alpha = max(alpha, hl * 0.72);
             COLOR = vec4(rgb, clamp(alpha, 0.0, 0.92));
+        }
+        """;
+
+    /// <summary>
+    /// 地方势力边界：只画"两侧势力不同"的那条线（= 势力区域的**外轮廓**，内部地块不画），
+    /// 长虚线、低不透明度。
+    /// </summary>
+    private const string FactionBoundaryShader = """
+        shader_type canvas_item;
+        render_mode unshaded;
+
+        uniform sampler2D parcel_map : filter_nearest, repeat_disable;
+        uniform sampler2D parcel_dist : filter_linear, repeat_disable;
+        uniform sampler2D faction_owners : filter_nearest, repeat_disable;
+        uniform vec2 map_size = vec2(8192.0, 7659.0);
+        uniform float texel_world = 1.111;
+        uniform float zoom = 1.0;
+        uniform float width_px = 1.5;
+        uniform vec3 color = vec3(0.28, 0.22, 0.16);
+        uniform float alpha = 0.42;
+        uniform float dash_freq = 0.052;   // 屏幕像素⁻¹：约 19px 一个周期（≈9px 实 / 10px 断）
+        uniform int hl_mode = 0;           // 1=国 2=势力 3=地块（高亮区内不画虚线）
+        uniform int hl_id = 0;
+        uniform sampler2D owners : filter_nearest, repeat_disable;
+        uniform sampler2D water_id : filter_nearest, repeat_disable;
+        bool is_lake_pid(int p) { return p >= 1500 && p <= 1530; }
+        // 水面规则：湖面不画任何行政线（湖不是领土）；湖地块在探邻居时跳过，
+        // 这样"领国内的湖"不会在湖岸被描一圈，也不会把全图每个湖都圈出来。
+        bool is_lake_px(vec2 uv) {
+            float w = texture(water_id, uv).r * 255.0;
+            return w >= 183.0 && w <= 213.0;
+        }
+
+        int pid_at(vec2 uv) {
+            vec4 c = texture(parcel_map, uv);
+            return int(c.r * 255.0 + 0.5) + int(c.g * 255.0 + 0.5) * 256;
+        }
+
+        // 找"隔壁地块"：沿 ±x/±y 两级小半径采样，跳过 pid=0 的缝与湖地块。
+        // 半径必须**小且有上限**：以前按 1/zoom 放大，拉远时一次能跨过一两个地块，
+        // 于是国界会被画到地块内部（大片红/线），还会把内部线误判成国界。
+        int find_neighbor(vec2 uv, int p0) {
+            vec2 px = 1.0 / map_size;
+            float r0 = clamp(2.0 / max(zoom, 0.02), 2.0, 5.0);
+            for (int k = 0; k < 4; k++) {
+                float t = r0 * float(k + 1);   // 4 圈：宁可多探几圈，也别把"内部边"误判成空地边
+                int q = pid_at(uv + vec2(t * px.x, 0.0)); if (q > 0 && q != p0 && !is_lake_pid(q)) return q;
+                q = pid_at(uv - vec2(t * px.x, 0.0));     if (q > 0 && q != p0 && !is_lake_pid(q)) return q;
+                q = pid_at(uv + vec2(0.0, t * px.y));     if (q > 0 && q != p0 && !is_lake_pid(q)) return q;
+                q = pid_at(uv - vec2(0.0, t * px.y));     if (q > 0 && q != p0 && !is_lake_pid(q)) return q;
+            }
+            return -1;
+        }
+        // 分类可信半径：超出它就不画（离边界太远的像素会拿远处地块做判断）
+        bool beyond_probe(float d) { return d > 2.0 * clamp(2.0 / max(zoom, 0.02), 2.0, 5.0) * texel_world; }
+        // 分类可信半径：超出它就不画（否则"离边界很远"的像素会拿远处的地块做判断）
+        int fac_of(int p) {
+            if (p <= 0) return 0;
+            return int(texture(faction_owners, vec2((float(p) + 0.5) / 4096.0, 0.5)).r * 255.0 + 0.5);
+        }
+        int nation_of(int p) {
+            if (p <= 0) return -1;
+            return int(texture(owners, vec2((float(p) + 0.5) / 4096.0, 0.5)).r * 255.0 + 0.5);
+        }
+        bool in_hl(int p) {
+            if (hl_mode <= 0 || p <= 0) return false;
+            if (hl_mode == 1) return nation_of(p) == hl_id;
+            if (hl_mode == 2) return fac_of(p) == hl_id;
+            return p == hl_id;
+        }
+
+        void fragment() {
+            float r = texture(parcel_dist, UV).r;
+            float d = 32.0 * r * r * texel_world;
+            vec2 px = 1.0 / map_size;
+            int p0 = pid_at(UV);
+            int p1 = find_neighbor(UV, p0);
+            int f0 = fac_of(p0);
+            int f1 = fac_of(p1);
+            if (f0 == f1) discard;                       // 两边同势力（含都无势力）→ 没有界线
+            if (f0 == 0 && f1 == 0) discard;
+            // 高亮区内部不再画势力虚线：整片看起来是一块
+            if (in_hl(p0) && in_hl(p1)) discard;
+
+            bool sel = false;
+            float w = width_px;
+            float halfw = w * 0.5 / max(zoom, 0.02);
+            float aa = max(0.7 / max(zoom, 0.02), texel_world * 0.6);
+            float core = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
+            // 长虚线：屏幕像素坐标做节奏，缩放时"虚线"的节距和线宽都不变
+            vec2 spx = SCREEN_UV / SCREEN_PIXEL_SIZE;
+            float dash = step(0.45, fract((spx.x + spx.y) * dash_freq));
+            float a = core * alpha * dash;
+            if (a <= 0.004) discard;
+            COLOR = vec4(color, a);
+        }
+        """;
+
+    /// <summary>
+    /// 三级选中高亮：选中区域（国 / 势力 / 地块）**最外围**画一条由外向内渐隐的色带。
+    /// 颜色 = 该层级实体自己的颜色，不是固定朱红；带子只画在选中区内部。
+    /// </summary>
+    private const string HighlightShader = """
+        shader_type canvas_item;
+        render_mode unshaded;
+
+        uniform sampler2D parcel_map : filter_nearest, repeat_disable;
+        uniform sampler2D parcel_dist : filter_linear, repeat_disable;
+        uniform sampler2D owners : filter_nearest, repeat_disable;
+        uniform sampler2D faction_owners : filter_nearest, repeat_disable;
+        uniform sampler2D water_id : filter_nearest, repeat_disable;
+        uniform vec2 map_size = vec2(8192.0, 7659.0);
+        uniform float texel_world = 1.111;
+        uniform float zoom = 1.0;
+        uniform int hl_mode = 0;       // 1=国 2=地方势力 3=地块
+        uniform int hl_id = 0;
+        uniform vec3 color = vec3(0.80, 0.20, 0.10);   // 由 C# 按层级设成实体自己的颜色
+        uniform float band_px = 10.0;                  // 色带宽度（屏幕像素）
+        uniform float strength = 0.92;                 // 边界处的不透明度
+
+        bool is_lake_pid(int p) { return p >= 1500 && p <= 1530; }
+        // 湖面不描边：湖不是领土的一部分，无论它在国内还是国界上
+        bool is_lake_px(vec2 uv) {
+            float w = texture(water_id, uv).r * 255.0;
+            return w >= 183.0 && w <= 213.0;
+        }
+
+        int pid_at(vec2 uv) {
+            vec4 c = texture(parcel_map, uv);
+            return int(c.r * 255.0 + 0.5) + int(c.g * 255.0 + 0.5) * 256;
+        }
+
+        int nation_of(int p) {
+            if (p <= 0) return 0;
+            return int(texture(owners, vec2((float(p) + 0.5) / 4096.0, 0.5)).r * 255.0 + 0.5);
+        }
+        int fac_of(int p) {
+            if (p <= 0) return 0;
+            return int(texture(faction_owners, vec2((float(p) + 0.5) / 4096.0, 0.5)).r * 255.0 + 0.5);
+        }
+
+        // 1 = 选中区内；0 = 区外；-1 = 缝 / 湖（既不算内也不算外，射线穿过它继续走）
+        int zone_at(vec2 uv) {
+            int p = pid_at(uv);
+            if (p <= 0 || is_lake_pid(p)) return -1;
+            if (hl_mode == 1) return nation_of(p) == hl_id ? 1 : 0;
+            if (hl_mode == 2) return fac_of(p) == hl_id ? 1 : 0;
+            return p == hl_id ? 1 : 0;
+        }
+
+        // 一条射线：返回"第一次出选区"的距离（band 内没出去就返回 band）。
+        // 粗走 10 步找到方向，再二分 4 次把距离细化到 1/160 带宽，渐变不会出梯。
+        // 注意：UV 是 fragment 的内建量，辅助函数里必须由参数传进来。
+        float ray_dist(vec2 uv, vec2 dir, float band, vec2 px) {
+            float ds = band / 10.0;
+            for (int k = 1; k <= 10; k++) {
+                float t = ds * float(k);
+                if (zone_at(uv + dir * t * px) == 0) {
+                    float lo = t - ds;
+                    float hi = t;
+                    for (int j = 0; j < 4; j++) {
+                        float mid = (lo + hi) * 0.5;
+                        if (zone_at(uv + dir * mid * px) == 0) hi = mid; else lo = mid;
+                    }
+                    return hi;
+                }
+            }
+            return band;
+        }
+
+        void fragment() {
+            if (hl_mode == 0) discard;
+            if (is_lake_px(UV)) discard;
+            if (zone_at(UV) != 1) discard;          // 带子只画在选中区内部：由外向内
+
+            // 距离场上限 32 texel；拉远时别让带子跨过好几个地块
+            float band = min(band_px / max(zoom, 0.02), 30.0 * texel_world);
+            // 先便宜地排掉"离任何地块界都超过带宽"的像素：这些像素必然不在区域边界带里
+            float r = texture(parcel_dist, UV).r;
+            float d_edge = 32.0 * r * r * texel_world;
+            if (d_edge > band + texel_world) discard;
+
+            vec2 px = 1.0 / map_size;
+            // 四条轴向射线取最近的出界距离 = 到区域边界的距离。
+            // 必须用"区域成员"判，不能用地块距离场：否则选中区内部的地块界
+            // 会在色带里冒出一条条等距的亮线（就是以前势力虚线的蜂窝）。
+            float d = ray_dist(UV, vec2( 1.0,  0.0), band, px);
+            d = min(d, ray_dist(UV, vec2(-1.0,  0.0), band, px));
+            d = min(d, ray_dist(UV, vec2( 0.0,  1.0), band, px));
+            d = min(d, ray_dist(UV, vec2( 0.0, -1.0), band, px));
+            if (d >= band) discard;
+
+            float t01 = clamp(d / band, 0.0, 1.0);
+            // 外沿按约 1 屏幕像素做柔化：像素边界本身是 1 texel 阶梯，
+            // 不柔化的话带子外缘会跟着台阶走成锯齿。
+            float aa = 0.85 / max(zoom, 0.02);
+            float a = strength * smoothstep(0.0, aa, d) * pow(1.0 - t01, 1.5);
+            if (a <= 0.004) discard;
+            // 往纸色里收 10%：纯色压在纸面上会发"霓虹"，收一点才像绢上的印
+            vec3 ink = mix(color, vec3(0.95, 0.90, 0.80), 0.10);
+            COLOR = vec4(ink, a);
         }
         """;
 
     private const string HatchShader = """
         shader_type canvas_item;
-        render_mode unshaded;
+        render_mode unshaded, blend_mul;
 
-        // 山地斜线：掩码在烘焙期画好（粗线 + 大间隙），这里只上色
+        // 山地斜线：**乘**到底下的颜色上，只把亮度压下去，不盖一层黑。
+        // （盖黑会发灰、发脏；乘法保留地块色相，只是变深。）
         uniform sampler2D hatch_mask : filter_linear, repeat_disable;
-        uniform vec4 ink = vec4(0.16, 0.12, 0.08, 0.48);
+        uniform float strength = 0.11;
 
         void fragment() {
-            // COLOR 是输入（含 sprite 的 modulate），覆盖前先把 alpha 存下来，
-            // 否则 _hatch.Modulate 的淡入完全不生效（就是"瞬间出现"的原因）
-            float mod_a = COLOR.a;
-            float m = texture(hatch_mask, UV).r;
+            float mod_a = COLOR.a;                       // sprite.modulate.a 控制淡入
+            float m = texture(hatch_mask, UV).r * mod_a;
             if (m <= 0.004) discard;
-            COLOR = vec4(ink.rgb, ink.a * m * mod_a);
+            COLOR = vec4(vec3(1.0 - strength * m), 1.0);
         }
         """;
 
@@ -151,31 +373,66 @@ public partial class MapView : Control
         shader_type canvas_item;
         render_mode unshaded;
 
+        // 纯色色带：只填色，不描边（2026-12-05 按用户口径改）
         uniform sampler2D river_dist : filter_linear, repeat_disable;
         uniform sampler2D river_nearest : filter_nearest, repeat_disable;
         uniform sampler2D river_width : filter_nearest, repeat_disable;
+        uniform sampler2D river_taper : filter_linear, repeat_disable;
+        uniform sampler2D river_cap : filter_nearest, repeat_disable;
         uniform float texel_world = 1.111;
         uniform float zoom = 1.0;
         uniform vec3 fill_color = vec3(0.243, 0.486, 0.651);
-        uniform vec3 case_color = vec3(0.478, 0.353, 0.227);
         uniform float alpha = 0.95;
 
         void fragment() {
             float nid = floor(texture(river_nearest, UV).r * 255.0 + 0.5);
             if (nid < 1.0 || nid > 182.0) discard;
+            if (texture(river_cap, UV).r < 0.5) discard;          // 端点前方切平，不做圆头
             float wpx = texture(river_width, vec2((nid + 0.5) / 256.0, 0.5)).r * 255.0 / 16.0;
+            float taper = texture(river_taper, UV).r;             // 源头收细（蝌蚪尾），河口/汇流满宽
+            float halfw = wpx * 0.5 * taper;
+            // 屏幕最细 1.1 px（拉远也要看得见），但尖端跟着 taper 一起收掉
+            halfw = max(halfw, (0.55 / zoom) * smoothstep(0.02, 0.25, taper));
             float e = texture(river_dist, UV).r;
-            float d = e * e * 32.0 * texel_world;          // 世界 px
-            float halfw = max(wpx * 0.5, 0.55 / zoom);     // 屏幕最细 ~1.1 px
-            float aa = max(0.6 / zoom, texel_world * 0.8);
-            float lod = smoothstep(0.30, 0.85, zoom);
-            float case_px = mix(0.55, 1.5, lod);           // 远看描边几乎不收边
-            float outer = halfw + case_px / zoom;
-            if (d > outer + aa) discard;
-            float t = smoothstep(halfw - aa * 0.6, halfw + aa * 0.6, d);
-            vec3 col = mix(fill_color, case_color, t);
-            float a = alpha * (1.0 - smoothstep(outer - aa, outer + aa * 0.2, d));
-            COLOR = vec4(col, a);
+            float d = e * e * 32.0 * texel_world;                  // 世界 px
+            float aa = max(0.7 / zoom, texel_world * 0.7);
+            float a = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
+            a *= smoothstep(0.0, 0.12, taper);                     // 尖端整体淡出，别留一个点
+            if (a <= 0.004) discard;
+            COLOR = vec4(fill_color, alpha * a);
+        }
+        """;
+
+    private const string LakePixelShader = """
+        shader_type canvas_item;
+        render_mode unshaded;
+
+        // 湖面来自 water_id 的像素（183..213），lake_dist 是到湖岸的距离场（平方根编码）。
+        // 距离场只用来做抗锯齿和描边，形状本身 100% 由像素决定。
+        uniform sampler2D water_id : filter_nearest, repeat_disable;
+        uniform sampler2D lake_dist : filter_linear, repeat_disable;
+        uniform float texel_world = 1.111;
+        uniform float zoom = 1.0;
+        uniform vec3 fill_color = vec3(0.557, 0.765, 0.847);   // #8ec3d8
+        uniform vec3 edge_color = vec3(0.243, 0.486, 0.651);   // #3e7ca6
+        uniform float stroke_px = 2.2;                          // 世界 px，与旧矢量描边一致
+        uniform float alpha = 0.95;
+        uniform float lake_lo = 183.0;
+        uniform float lake_hi = 213.0;
+
+        void fragment() {
+            float wid = texture(water_id, UV).r * 255.0;
+            float inside = (wid > lake_lo - 0.5 && wid < lake_hi + 0.5) ? 1.0 : 0.0;
+            float e = texture(lake_dist, UV).r;
+            float d = e * e * 32.0 * texel_world;               // 世界 px，到湖岸
+            float sd = inside > 0.5 ? d : -d;                   // 正 = 湖内
+            float halfw = max(stroke_px * 0.5, 0.55 / zoom);   // 世界上 px；屏幕上最细约 1.1 px
+            float aa = max(0.5 / zoom, texel_world * 0.75);     // 约半个 texel 的柔化
+            float body = smoothstep(-aa, aa, sd + halfw);       // 整体外扩半个描边
+            if (body <= 0.002) discard;
+            float stroke = 1.0 - smoothstep(halfw - aa, halfw + aa, sd + halfw);
+            vec3 col = mix(fill_color, edge_color, stroke);
+            COLOR = vec4(col, alpha * body);
         }
         """;
 
@@ -190,22 +447,50 @@ public partial class MapView : Control
         uniform sampler2D parcel_map : filter_nearest, repeat_disable;
         uniform sampler2D parcel_dist : filter_linear, repeat_disable;
         uniform sampler2D owners : filter_nearest, repeat_disable;
+        uniform sampler2D faction_owners : filter_nearest, repeat_disable;
         uniform sampler2D palette : filter_nearest, repeat_disable;
+        uniform sampler2D water_id : filter_nearest, repeat_disable;
         uniform vec2 map_size = vec2(8192.0, 7659.0);
         uniform float texel_world = 1.1109;
         uniform float zoom = 1.0;
         uniform float dist_borders = 0.0;
+        uniform int hl_mode = 0;   // 1=国 2=势力 3=地块（高亮区内不画细线）
+        uniform float frontier_on = 1.0;   // 0 = 不画"国境 vs 未划地块的空地"（A/B 用）
+        uniform int hl_id = 0;
         uniform float width_px = 2.8;
         uniform float internal_width_px = 1.2;
         uniform float internal_vis = 1.0;
+        uniform float internal_alpha = 0.10;   // 地块细线的中心不透明度（用户口径 10%）
+        uniform float selection_only = 0.0;    // 保留给"旧选中层"的兼容开关，现已不用
         uniform float national_vis = 1.0;
         uniform float national_wide = 0.0;
         uniform vec3 border_color = vec3(0.20, 0.15, 0.10);
 
+        bool is_lake_pid(int p) { return p >= 1500 && p <= 1530; }
         int pid_at(vec2 uv) {
             vec4 c = texture(parcel_map, uv);
             return int(c.r * 255.0 + 0.5) + int(c.g * 255.0 + 0.5) * 256;
         }
+
+        // 找"隔壁地块"：沿 ±x/±y 两级半径采样，跳过 pid=0 的缝和湖地块。
+        // 返回 -1 = 附近没有别的地块 —— 也就是**与没划地块的空地接壤**，
+        // 这种情况正是国家最外围的国界，必须画出来（见 use 处）。
+        // 半径必须**小且有上限**：以前按 1/zoom 放大，拉远时一次能跨过一两个地块，
+        // 国界就会被画到地块内部（大片红），内部线也会被误判成国界。
+        int find_neighbor(vec2 uv, int p0) {
+            vec2 px = 1.0 / map_size;
+            float r0 = clamp(2.0 / max(zoom, 0.02), 2.0, 5.0);
+            for (int k = 0; k < 4; k++) {
+                float t = r0 * float(k + 1);   // 4 圈：宁可多探几圈，也别把"内部边"误判成空地边
+                int q = pid_at(uv + vec2(t * px.x, 0.0)); if (q > 0 && q != p0 && !is_lake_pid(q)) return q;
+                q = pid_at(uv - vec2(t * px.x, 0.0));     if (q > 0 && q != p0 && !is_lake_pid(q)) return q;
+                q = pid_at(uv + vec2(0.0, t * px.y));     if (q > 0 && q != p0 && !is_lake_pid(q)) return q;
+                q = pid_at(uv - vec2(0.0, t * px.y));     if (q > 0 && q != p0 && !is_lake_pid(q)) return q;
+            }
+            return -1;
+        }
+        // 分类可信半径：超出它就不画（离边界太远的像素会拿远处地块做判断）
+        bool beyond_probe(float d) { return d > 2.0 * clamp(2.0 / max(zoom, 0.02), 2.0, 5.0) * texel_world; }
         vec3 nat_color(int n) {
             if (n <= 0) return vec3(0.0);
             return texture(palette, vec2((float(n) + 0.5) / 256.0, 0.5)).rgb;
@@ -222,6 +507,21 @@ public partial class MapView : Control
             if (p <= 0) return -1;
             return int(texture(owners, vec2((float(p) + 0.5) / 4096.0, 0.5)).r * 255.0 + 0.5);
         }
+        int fac_of(int p) {
+            if (p <= 0) return 0;
+            return int(texture(faction_owners, vec2((float(p) + 0.5) / 4096.0, 0.5)).r * 255.0 + 0.5);
+        }
+        // 高亮区域（国 / 势力 / 地块）内部不画地块细线：整片看起来是一块
+        bool in_hl(int p) {
+            if (hl_mode <= 0 || p <= 0) return false;
+            if (hl_mode == 1) return nat_of(p) == hl_id;
+            if (hl_mode == 2) return fac_of(p) == hl_id;
+            return p == hl_id;
+        }
+
+        // 湖是水体，岸线由 water_id 的像素湖层画（MapView.LakePixelShader）。
+        // 地块图里的湖号 1500..1530 是另一套形状（与 water_id 的湖 IoU 只有 0.97），
+        // 要是让边界 pass 也画一遍，湖岸就会double：一条来自像素湖、一条来自湖地块 —— 看起来就"没按像素图生成"。
 
         void fragment() {
             // COL / ALPHA：两条路径各自算，最后统一 discard（Godot 的 fragment 里不能 return）
@@ -232,16 +532,27 @@ public partial class MapView : Control
                 // P 社式：距最近地块边界的距离（世界 px），线宽按屏幕像素
                 float r = texture(parcel_dist, UV).r;
                 float d = 32.0 * r * r * texel_world;
+                if (beyond_probe(d)) { discard; }
                 vec2 px = 1.0 / map_size;
                 int p0 = pid_at(UV);
-                int p1 = 0;
-                int q = pid_at(UV - vec2(2.0 * px.x, 0.0)); if (q != p0) p1 = q;
-                if (p1 == 0) { q = pid_at(UV + vec2(2.0 * px.x, 0.0)); if (q != p0) p1 = q; }
-                if (p1 == 0) { q = pid_at(UV - vec2(0.0, 2.0 * px.y)); if (q != p0) p1 = q; }
-                if (p1 == 0) { q = pid_at(UV + vec2(0.0, 2.0 * px.y)); if (q != p0) p1 = q; }
+                if (p0 <= 0) { discard; }     // 空地自己不成线：线只由有地块的一侧画
+                int p1 = find_neighbor(UV, p0);
+                // 与"没划地块的空地"接壤（p1 < 0）：这是国家最外围的国界，必须画。
+                // 但海/湖/河面交给海岸与湖层，这里不重复画。
+                bool frontier = p1 < 0;
+                if (frontier) {
+                    if (frontier_on < 0.5) { discard; }                         // A/B：关掉"国境 vs 空地"
+                    if (texture(water_id, UV).r * 255.0 >= 1.0) { discard; }
+                }
+                // 普通边界不画湖岸（交给像素湖层）；但"选中轮廓"那层要画满整圈
+                if (selection_only < 0.5 && (is_lake_pid(p0) || (p1 > 0 && is_lake_pid(p1)))) { discard; }
                 int n0 = nat_of(p0);
-                int n1 = nat_of(p1);
-                bool national = (n0 != n1) && n0 >= 0 && n1 >= 0 && (n0 > 0 || n1 > 0);
+                int n1 = p1 > 0 ? nat_of(p1) : -1;
+                bool owned0 = n0 > 0;
+                bool owned1 = n1 > 0;
+                // 同一条界线只让"有主"的一侧画：无主地块一侧不重复画，避免两次叠加变粗
+                if (!frontier && !owned0 && owned1) { discard; }
+                bool national = frontier ? owned0 : ((n0 != n1) && (owned0 || owned1));
                 float halfw = (national ? width_px : internal_width_px) * 0.5 / max(zoom, 0.02);
                 float aa = max(0.7 / max(zoom, 0.02), texel_world * 0.6);
                 float core = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
@@ -252,9 +563,11 @@ public partial class MapView : Control
                     float halo_amt = smoothstep(0.55, 0.18, zoom) * 0.34;   // 只在拉远时加晕
                     halo = (1.0 - smoothstep(wide - aa * 2.0, wide + aa * 2.0, d)) * halo_amt;
                 }
-                float a_core = core * (national ? 0.92 : 0.55);
+                float a_core = core * (national ? 0.92 : internal_alpha);
                 alpha = max(a_core, halo) * (national ? national_vis : internal_vis);
                 col = national ? border_color_for(n0, n1) : border_color;
+                // 高亮区内部的地块细线不画：选中的国/势力整体看是一块
+                if (!national && in_hl(p0) && in_hl(p1)) { alpha = 0.0; }
             } else {
                 vec3 m = texture(border_mask, UV).rgb;
                 alpha = m.r * internal_vis + m.g * national_vis + m.b * national_wide * 0.85;
@@ -272,13 +585,28 @@ public partial class MapView : Control
     private readonly CanvasLayer _uiLayer;
     private readonly MapSeaLayer _sea;
     private readonly Sprite2D _fill;
-    /// <summary>false 时退回矢量河（A/B 对照用：--vector-rivers）。</summary>
-    public static bool UsePixelRivers = true;
     /// <summary>true 时边界不走烘焙掩码，直接用距离场+归属在 shader 里算（P 社式；--dist-borders）。</summary>
     public static bool UseDistBorders = true;   // P 社式默认；--mask-borders 退回烘好的掩码
-    private Sprite2D? _riverPixels;
-    private ShaderMaterial? _riverPixelMat;
-    private bool _showPixelRivers = true;
+    /// <summary>启动时是否显示河流（--no-rivers 关掉；图层开关默认与它一致）。</summary>
+    public static bool ShowRiversOnStart = true;
+    private Sprite2D? _lakePixels;
+    private ShaderMaterial? _lakePixelMat;
+    private bool _showPixelLakes = true;
+    private MapRiverLayer _riverLayer = null!;
+    /// <summary>当前选择层级：显式三态，保证"选了什么就只亮什么"。</summary>
+    private enum SelLevel { None, Nation, Faction, Parcel }
+
+    private SelLevel _selLevel = SelLevel.None;
+    /// <summary>水图（R8）：湖面 183..213。势力虚线与高亮层用它判断"湖面不画线"。</summary>
+    private Texture2D? _waterIdTex;
+    /// <summary>三级选中高亮层（画在河流之上）。</summary>
+    private Sprite2D _hlOutline = null!;
+    private ShaderMaterial _hlMat = null!;
+    /// <summary>地方势力虚线边界层（画在河流之上、选中轮廓之下）。</summary>
+    private Sprite2D _factionLayer = null!;
+    private ShaderMaterial _factionMat = null!;
+    /// <summary>二级选择：当前选中的地方势力 index（0 = 无）。</summary>
+    private int _selectedFaction;
     private readonly ShaderMaterial _fillMat;
     private Sprite2D? _mountains;
     private Sprite2D? _hatch;
@@ -286,6 +614,7 @@ public partial class MapView : Control
     private Sprite2D? _silk;
     private bool _showMountains = true;
     private readonly MapVectorLayer _vectors;
+    private readonly MapCoastLayer _coastLayer;
     private readonly Sprite2D _borders;
     private readonly ShaderMaterial _borderMat;
     private readonly MapCityLayer _cities;
@@ -313,13 +642,19 @@ public partial class MapView : Control
     private Label _nationTitle = null!;
     private Label _nationState = null!;
     private Label _nationStats = null!;
+    private Label _parcelState = null!;
+    private Label _factionState = null!;
     private PanelContainer _hoverPanel = null!;
     private Label _hoverLabel = null!;
 
     private bool _showNames = true;
     private bool _showRiverNames = true;
     private bool _debugParcels;
-    private float _internalAlpha = 0.22f;
+    private float _internalAlpha = 0.10f;
+    /// <summary>二级选择：当前选中的地块号（0 = 没选）。点了国之后再点地块才有值。</summary>
+    private int _selectedParcel;
+    /// <summary>每座城邑落在哪个地块（用拾取图算一次）。城邑点/地名只显示选中地块里的。</summary>
+    private int[] _cityParcel = System.Array.Empty<int>();
     private bool _showInternal = true;
     private float _widthOverride;
 
@@ -448,26 +783,33 @@ public partial class MapView : Control
         _world.AddChild(_fill);
         _fillTextureId = parcelTexture.GetInstanceId();
 
-        var (riverIdTex, riverDistTex, riverNearTex, riverWidthTex) = _data.LoadRiverPixelTextures();
-        if (UsePixelRivers && riverIdTex != null && riverDistTex != null && riverNearTex != null && riverWidthTex != null)
+        // 湖泊：从 water_id 的像素派生（矢量湖已废弃 —— data/map/vector/lakes_drawn 只是 11-29 的手绘垃圾，
+        // 湖的真实形状以 water_id 183..213 为准，地块图里 1500..1530 的湖号只用于点击拾取）。
+        // 顺序在填色之后、河流之前：湖面上盖河，河不会被湖吃掉。
         {
-            _riverPixelMat = new ShaderMaterial { Shader = new Shader { Code = RiverPixelShader } };
-            _riverPixelMat.SetShaderParameter("river_dist", riverDistTex);
-            _riverPixelMat.SetShaderParameter("river_nearest", riverNearTex);
-            _riverPixelMat.SetShaderParameter("river_width", riverWidthTex);
-            _riverPixelMat.SetShaderParameter("texel_world", _data.Meta.TexelWorld);
-            _riverPixelMat.SetShaderParameter("zoom", 1.0f);
-            _riverPixels = new Sprite2D
+            var (waterIdTex, lakeDistTex) = _data.LoadLakePixelTextures();
+            _waterIdTex = waterIdTex;        // 势力虚线 / 高亮层也要用它判断"湖面不画"
+            if (waterIdTex != null && lakeDistTex != null)
             {
-                Texture = MakeWhiteTexture(),
-                Centered = false,
-                TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
-                TextureRepeat = CanvasItem.TextureRepeatEnum.Disabled,
-                Material = _riverPixelMat,
-                Scale = _data.Meta.Canvas,
-            };
-            _world.AddChild(_riverPixels);
+                _lakePixelMat = new ShaderMaterial { Shader = new Shader { Code = LakePixelShader } };
+                _lakePixelMat.SetShaderParameter("water_id", waterIdTex);
+                _lakePixelMat.SetShaderParameter("lake_dist", lakeDistTex);
+                _lakePixelMat.SetShaderParameter("texel_world", _data.Meta.TexelWorld);
+                _lakePixelMat.SetShaderParameter("zoom", 1.0f);
+                _lakePixels = new Sprite2D
+                {
+                    Texture = MakeWhiteTexture(),
+                    Centered = false,
+                    TextureFilter = CanvasItem.TextureFilterEnum.Linear,
+                    TextureRepeat = CanvasItem.TextureRepeatEnum.Disabled,
+                    Material = _lakePixelMat,
+                    Scale = _data.Meta.Canvas,
+                };
+                _world.AddChild(_lakePixels);
+            }
         }
+
+        // 河流图层在"边界之后"才挂（见下面 _borders 插入点）：边界照常画满，河流盖在上面。
 
         var mountTexture = _data.LoadMountains();
         if (mountTexture != null)
@@ -503,8 +845,9 @@ public partial class MapView : Control
 
         _vectors = new MapVectorLayer { Data = _data };
         _world.AddChild(_vectors);
-        _vectors.RefreshVisibility();   // 先建子层，国界 pass 才能插在河与海岸之间
-        if (_riverPixels != null) _vectors.ShowRivers = false;   // 已有像素河，别叠着画
+        _vectors.RefreshVisibility();   // 先建子层，国界 pass 才插得进去
+
+        var waterTex = _waterIdTex ?? MakeWhiteTexture();   // 没湖也绑一张白图，采样安全
 
         _borderMat = new ShaderMaterial { Shader = new Shader { Code = BorderShader } };
         _borderMat.SetShaderParameter("parcel_map", parcelTexture);
@@ -512,6 +855,7 @@ public partial class MapView : Control
         _borderMat.SetShaderParameter("owners", ownersTexture);
         _borderMat.SetShaderParameter("palette", _paletteTexture);
         _borderMat.SetShaderParameter("faction_owners", _data.LoadFactionOwnersTexture());
+        _borderMat.SetShaderParameter("water_id", waterTex);
         _borderMat.SetShaderParameter("faction_palette", _data.LoadFactionPaletteTexture());
         _borderMat.SetShaderParameter("canvas_size", _data.Meta.Canvas);
         _borderMat.SetShaderParameter("texel_world", _data.Meta.TexelWorld);
@@ -550,6 +894,60 @@ public partial class MapView : Control
         // 边界放在水系之下：河湖压在界线上，不会出现"界线把河盖没"
         _vectors.MoveChild(_borders, 0);
 
+        // 河流必须在边界**之后**挂：边界是完整的一层（河沿线也不许挖洞），
+        // 河流只是盖在它上面的新图层。之前靠 shader 把水体像素 discard 掉，
+        // 一关河流就露出缺口 —— 地块边界不该因为水系而变形。
+        _riverLayer = new MapRiverLayer { Data = _data };
+        _riverLayer.Visible = ShowRiversOnStart;
+        _world.AddChild(_riverLayer);
+
+        // 地方势力的虚线边界：画在河流之上（沿河的界线也要看得见），选中轮廓之下
+        _factionMat = new ShaderMaterial { Shader = new Shader { Code = FactionBoundaryShader } };
+        _factionMat.SetShaderParameter("parcel_map", parcelTexture);
+        _factionMat.SetShaderParameter("parcel_dist", distTexture);
+        _factionMat.SetShaderParameter("faction_owners", _data.LoadFactionOwnersTexture());
+        _factionMat.SetShaderParameter("owners", ownersTexture);
+        _factionMat.SetShaderParameter("water_id", waterTex);
+        _factionMat.SetShaderParameter("map_size", new Vector2(parcelTexture.GetWidth(), parcelTexture.GetHeight()));
+        _factionMat.SetShaderParameter("texel_world", _data.Meta.TexelWorld);
+        _factionMat.SetShaderParameter("zoom", 1.0f);
+        _factionLayer = new Sprite2D
+        {
+            Texture = MakeWhiteTexture(),
+            Centered = false,
+            TextureFilter = CanvasItem.TextureFilterEnum.Linear,
+            TextureRepeat = CanvasItem.TextureRepeatEnum.Disabled,
+            Material = _factionMat,
+            Scale = _data.Meta.Canvas,
+        };
+        _world.AddChild(_factionLayer);
+
+        // 三级选中高亮：只画选中区（国 / 势力 / 地块）的最外一圈，画在河流之上
+        _hlMat = new ShaderMaterial { Shader = new Shader { Code = HighlightShader } };
+        _hlMat.SetShaderParameter("parcel_map", parcelTexture);
+        _hlMat.SetShaderParameter("parcel_dist", distTexture);
+        _hlMat.SetShaderParameter("owners", ownersTexture);
+        _hlMat.SetShaderParameter("faction_owners", _data.LoadFactionOwnersTexture());
+        _hlMat.SetShaderParameter("water_id", waterTex);
+        _hlMat.SetShaderParameter("map_size", new Vector2(parcelTexture.GetWidth(), parcelTexture.GetHeight()));
+        _hlMat.SetShaderParameter("texel_world", _data.Meta.TexelWorld);
+        _hlMat.SetShaderParameter("zoom", 1.0f);
+        _hlOutline = new Sprite2D
+        {
+            Texture = MakeWhiteTexture(),
+            Centered = false,
+            TextureFilter = CanvasItem.TextureFilterEnum.Linear,
+            TextureRepeat = CanvasItem.TextureRepeatEnum.Disabled,
+            Material = _hlMat,
+            Scale = _data.Meta.Canvas,
+            Visible = false,
+        };
+        _world.AddChild(_hlOutline);
+
+        // 海岸线：像素驱动（coast_dist），压在国界之上
+        _coastLayer = new MapCoastLayer { Data = _data };
+        _world.AddChild(_coastLayer);
+
 
         // 放大用的矢量地块边界（在 shader 边界之上，避免位图阶梯）
 
@@ -562,6 +960,8 @@ public partial class MapView : Control
         BuildLabels();
 
         _pick = _data.LoadPickImage();
+        _cityParcel = new int[_data.Cities.Count];
+        for (var i = 0; i < _data.Cities.Count; i++) _cityParcel[i] = ParcelAtWorld(_data.Cities[i].Pos);
         _pickOwners = _data.Owners;
 
         _uiLayer = new CanvasLayer { Layer = 10 };
@@ -692,6 +1092,18 @@ public partial class MapView : Control
         _zoomAnimating = Mathf.Abs(_targetZoom - _zoom) > 0.0005f;
     }
 
+    /// <summary>
+    /// 0..1 的平滑闸门（zoom 落在 [from, to] 之间时从 0 渐变到 1）。
+    /// 注意：Godot 的 Mathf.SmoothStep(from, to, weight) 返回的是 from..to 之间的**值**，
+    /// 不是 0..1 的权重 —— 以前误用它，导致 zoom=0.10 时 innerVis ≈ 0.33，
+    /// 地块细线在最远视角也画了一层（"水印"就是这么来的）。
+    /// </summary>
+    private static float Gate(float from, float to, float x)
+    {
+        var t = Mathf.Clamp((x - from) / (to - from), 0f, 1f);
+        return t * t * (3f - 2f * t);
+    }
+
     private Vector2 ScreenToWorld(Vector2 screen) => (screen - _pan) / _zoom;
     private Vector2 WorldToScreen(Vector2 world) => _pan + world * _zoom;
 
@@ -706,24 +1118,32 @@ public partial class MapView : Control
         {
             _vectors.SetZoom(_zoom);
             _sea.SetZoom(_zoom);
+            _coastLayer.SetZoom(_zoom);
             _cityMarkersZoom();
             _frame.Zoom = _zoom;
             _frame.QueueRedraw();
             var t = _bench ? Time.GetTicksUsec() : 0;
             _borderMat.SetShaderParameter("zoom", Mathf.Max(_zoom, MapGeometryCache.MinimumZoom));
+            _factionMat.SetShaderParameter("zoom", Mathf.Max(_zoom, MapGeometryCache.MinimumZoom));
+            _hlMat.SetShaderParameter("zoom", Mathf.Max(_zoom, MapGeometryCache.MinimumZoom));
             if (_bench) _borderMs += (Time.GetTicksUsec() - t) / 1000.0;
         }
 
-        if (_riverPixelMat != null) _riverPixelMat.SetShaderParameter("zoom", Mathf.Max(_zoom, 0.05f));
+        if (_lakePixelMat != null) _lakePixelMat.SetShaderParameter("zoom", Mathf.Max(_zoom, 0.05f));
         if (_zoomLabel != null) _zoomLabel.Text = $"{_zoom:0.00}x";
         _fillMat.SetShaderParameter("fast_fill", _zoom >= 0.6f);
 
         // 缩放分级：t=0 远（纯国色块），t=1 近（地形 + 地块界线）
-        var lod = Mathf.SmoothStep(0.22f, 0.85f, _zoom);
+        var lod = Gate(0.22f, 0.85f, _zoom);
         _fillMat.SetShaderParameter("flat_fill", 1f - lod);
-        _fillMat.SetShaderParameter("fill_alpha", Mathf.Lerp(0.80f, 0.42f, lod));
+        // 推近时把地块色压得更淡，让纸底与绢纹透上来（0.80 远 → 0.24 近；内部实际 α ≈ base*0.25）
+        _fillMat.SetShaderParameter("fill_alpha", Mathf.Lerp(0.80f, 0.24f, lod));
+        // 势力色偏移只在推近时出现（远看要的是干净的国家色块，不是拼贴）
+        _fillMat.SetShaderParameter("faction_vis", Gate(0.30f, 0.75f, _zoom));
+        // 势力虚线：拉远彻底淡出（否则虚线沿地块边排成蜂窝/水印），推近才出现
+        _factionMat.SetShaderParameter("alpha", 0.42f * Gate(0.34f, 0.72f, _zoom));
         _fillMat.SetShaderParameter("shade_strength", 0.15f * lod);
-        var innerVis = Mathf.SmoothStep(0.32f, 0.78f, _zoom);   // 远看：地块线彻底不画
+        var innerVis = Gate(0.32f, 0.78f, _zoom);   // 远看：地块线彻底不画
         // 推近到 0.95x 以上改由矢量层画（shader 线跟着位图阶梯走，放大会露齿）
         _borderMat.SetShaderParameter("internal_vis", _showInternal ? innerVis : 0f);
         _borderMat.SetShaderParameter("national_vis", 1.0f);
@@ -736,7 +1156,7 @@ public partial class MapView : Control
         if (_hatch != null)
         {
             // 远看不要斜线：0.45x 以下完全隐藏，0.45→0.8 淡入
-            var hatchVis = Mathf.SmoothStep(0.55f, 1.45f, _zoom);   // 长渐变：0.55 起淡入，1.45 才全亮
+            var hatchVis = Gate(0.55f, 1.45f, _zoom);   // 长渐变：0.55 起淡入，1.45 才全亮
             _hatch.Visible = _showHatch && hatchVis > 0.005f;
             _hatch.Modulate = new Color(1, 1, 1, hatchVis);
         }
@@ -882,7 +1302,7 @@ public partial class MapView : Control
         // 缩放分级：z≈0.10 全显；到 0.55 开始淡出，1.0 完全让位给城邑名。
         // 小国挨在一起时会重叠，按面积从大到小放，放不下就上下左右挪。
         // 只有一条曲线：远看实、推近逐渐让位给城邑名（实 → 虚）
-        var nationAlpha = 1f - Mathf.SmoothStep(0.45f, 0.62f, _zoom);
+        var nationAlpha = 1f - Gate(0.45f, 0.62f, _zoom);
         foreach (var (center, _, area, label) in _nationLabels.OrderByDescending(x => x.Area))
         {
             var screen = WorldToScreen(center);
@@ -921,7 +1341,10 @@ public partial class MapView : Control
         foreach (var (city, label, index) in _labels)
         {
             var screen = WorldToScreen(city.Pos);
-            var visible = _showNames && view.HasPoint(screen) && _zoom >= 0.42f;
+            // 城邑点/名只在"选中的地块"里显示（平时不展示）
+            var inParcel = _selectedParcel > 0 && index < _cityParcel.Length
+                           && _cityParcel[index] == _selectedParcel;
+            var visible = inParcel && _showNames && view.HasPoint(screen) && _zoom >= 0.42f;
             if (visible)
             {
                 var pos = FindLabelPos(label, screen, placed);
@@ -941,7 +1364,9 @@ public partial class MapView : Control
         foreach (var (city, label, index) in _yiLabels)
         {
             var screen = WorldToScreen(city.Pos);
-            var visible = showYi && yiShown < 120 && view.HasPoint(screen);
+            var inParcel = _selectedParcel > 0 && index < _cityParcel.Length
+                           && _cityParcel[index] == _selectedParcel;
+            var visible = inParcel && showYi && yiShown < 120 && view.HasPoint(screen);
             if (visible)
             {
                 var pos = FindLabelPos(label, screen, placed);
@@ -957,7 +1382,8 @@ public partial class MapView : Control
             SyncCity(index, visible);
         }
 
-        var showLakeNames = _showNames && _vectors.ShowLakes && _zoom >= 0.42f;
+        var lakesVisible = _lakePixels != null && _showPixelLakes;
+        var showLakeNames = _showNames && lakesVisible && _zoom >= 0.42f;
         foreach (var (lake, label) in _lakeNameLabels)
         {
             var visible = showLakeNames && view.HasPoint(WorldToScreen(lake.Center));
@@ -1130,15 +1556,153 @@ public partial class MapView : Control
         var name = _data.ParcelNames.TryGetValue(pid, out var pn) ? pn : "";
         var ni = NationOf(nation);
         GD.Print($"MAP_PICK pid=p{pid:0000} name={name} nation={ni?.Id ?? "-"} world=({world.X:0},{world.Y:0})");
-        if (ni != null) SelectNation(ni.Index);
+        SelectAt(new Vector2(x, y));   // 和真实点击走同一条"先国后地块"的路径
     }
 
     private void SelectAt(Vector2 screen)
     {
         var world = ScreenToWorld(screen);
         var pid = ParcelAtWorld(world);
-        var nation = OwnerOfParcel(pid);
-        SelectNation(nation);
+        if (pid <= 0) return;                       // 点海/空白：不改变选择
+        var owner = OwnerOfParcel(pid);
+
+        // 一级：点了**别的国家**的地（或还没选国）→ 切到那个国家的层级
+        if (_selectedNation == 0 || (owner > 0 && owner != _selectedNation))
+        {
+            SelectNation(owner);
+            return;
+        }
+        // 点了无主地：退出国家层级，直接看这块地
+        if (owner <= 0)
+        {
+            SelectNation(0);
+            SetSelectedParcel(pid);
+            return;
+        }
+
+        // 二级：这块地有地方势力，且不是当前选中的那个 → 进势力层
+        var fac = _data.FactionOfParcel(pid);
+        if (fac > 0 && fac != _selectedFaction)
+        {
+            SelectFaction(fac);
+            return;
+        }
+        // 三级：同一势力（或直属国家的地块）里再点 → 选地块；同一块再点 = 取消
+        SetSelectedParcel(_selectedParcel == pid ? 0 : pid);
+    }
+
+    /// <summary>取消选择：国 / 势力 / 地块一起清空（右键、Esc 都走这里）。</summary>
+    public void ClearSelection() => SelectNation(0);
+
+    /// <summary>二级选择：选中一个地方势力（0 = 取消）。它的地块会整体提亮，虚线边界加粗。</summary>
+    public void SelectFaction(int fac)
+    {
+        _selectedFaction = fac;
+        _selectedParcel = 0;
+        _selLevel = fac > 0 ? SelLevel.Faction : (_selectedNation > 0 ? SelLevel.Nation : SelLevel.None);
+        _fillMat.SetShaderParameter("selected_faction", fac);
+        _fillMat.SetShaderParameter("selected_parcel", 0);
+        ApplyHighlight();
+        UpdateFactionPanel();
+        UpdateParcelPanel();
+        UpdateLabels();
+    }
+
+    private void UpdateFactionPanel()
+    {
+        if (_factionState == null) return;
+        if (_selectedFaction <= 0)
+        {
+            _factionState.Text = "";
+            return;
+        }
+        var f = _data.Factions.FirstOrDefault(x => x.Index == _selectedFaction);
+        var count = 0;
+        for (var pid = 1; pid < MapData.OwnershipSize; pid++)
+            if (_data.FactionOfParcel(pid) == _selectedFaction) count++;
+        _factionState.Text = f == null
+            ? $"势力 #{_selectedFaction} · 地块 {count}"
+            : $"势力 {f.Name} · 地块 {count}";
+    }
+
+    /// <summary>二级选择：高亮某个地块（0 = 取消）。只显示这个地块里的城邑点与地名。</summary>
+    public void SetSelectedParcel(int pid)
+    {
+        _selectedParcel = pid;
+        // 地块层级：势力只作为"上下文"（面板显示），不再参与高亮
+        _selectedFaction = pid > 0 ? _data.FactionOfParcel(pid) : 0;
+        _selLevel = pid > 0 ? SelLevel.Parcel : (_selectedFaction > 0 ? SelLevel.Faction
+                                                 : _selectedNation > 0 ? SelLevel.Nation : SelLevel.None);
+        _fillMat.SetShaderParameter("selected_parcel", pid);
+        _fillMat.SetShaderParameter("selected_faction", _selectedFaction);
+        ApplyHighlight();
+        UpdateFactionPanel();
+        UpdateParcelPanel();
+        UpdateLabels();
+    }
+
+    /// <summary>只高亮当前层级：国 / 势力 / 地块，互不叠加。</summary>
+    private void ApplyHighlight()
+    {
+        var mode = (int)_selLevel;                       // 与 shader 的 hl_mode 一一对应
+        var id = _selLevel switch
+        {
+            SelLevel.Parcel => _selectedParcel,
+            SelLevel.Faction => _selectedFaction,
+            SelLevel.Nation => _selectedNation,
+            _ => 0,
+        };
+        _fillMat.SetShaderParameter("hl_level", mode);
+        _hlMat.SetShaderParameter("hl_mode", mode);
+        _hlMat.SetShaderParameter("hl_id", id);
+        // 色带用实体自己的颜色：国色 / 势力色 / 地块所属势力的色（无势力则国色，无主则墨色）
+        var hl = HighlightColor(mode);
+        _hlMat.SetShaderParameter("color", new Vector3(hl.R, hl.G, hl.B));
+        _hlMat.SetShaderParameter("band_px", mode switch { 1 => 12f, 2 => 10f, _ => 9f });
+        _hlOutline.Visible = mode > 0;
+        // 高亮区内部不画地块细线 / 势力虚线：整片看起来是一块
+        _borderMat.SetShaderParameter("hl_mode", mode);
+        _borderMat.SetShaderParameter("hl_id", id);
+        _factionMat.SetShaderParameter("hl_mode", mode);
+        _factionMat.SetShaderParameter("hl_id", id);
+    }
+
+    /// <summary>当前层级实体的颜色（与填色层用同一份数据，保证带子和地面是同一个色）。</summary>
+    private Color HighlightColor(int mode)
+    {
+        if (mode == 1)
+            return NationOf(_selectedNation)?.Color ?? Palette.Accent;
+        if (mode == 2)
+            return _data.Factions.FirstOrDefault(f => f.Index == _selectedFaction)?.Color ?? Palette.Accent;
+        if (mode == 3)
+        {
+            var fac = _data.FactionOfParcel(_selectedParcel);
+            if (fac > 0)
+            {
+                var f = _data.Factions.FirstOrDefault(x => x.Index == fac);
+                if (f != null) return f.Color;
+            }
+            var n = NationOf(OwnerOfParcel(_selectedParcel));
+            return n?.Color ?? Palette.Ink;
+        }
+        return Palette.Accent;
+    }
+
+    private void UpdateParcelPanel()
+    {
+        if (_parcelState == null) return;          // 面板还没建（初始化早期调用）
+        if (_selectedParcel <= 0)
+        {
+            _parcelState.Text = "";
+            return;
+        }
+        var name = _data.ParcelNames.TryGetValue(_selectedParcel, out var n) ? n : "";
+        var owner = NationOf(OwnerOfParcel(_selectedParcel));
+        var cities = 0;
+        for (var i = 0; i < _cityParcel.Length; i++) if (_cityParcel[i] == _selectedParcel) cities++;
+        _parcelState.Text = $"地块 p{_selectedParcel:0000}  {name}"
+                            + (owner != null ? $"  · {owner.Name}" : "  · 无主")
+                            + (cities > 0 ? $"  · 城邑 {cities}" : "");
     }
 
     /// <summary>一地一色（调试）：直接按地块号取调色板，验证 ID 图与边界。</summary>
@@ -1148,6 +1712,7 @@ public partial class MapView : Control
         _fillMat.SetShaderParameter("debug_parcels", on);
     }
 
+    public void SetFrontierBorders(bool on) => _borderMat.SetShaderParameter("frontier_on", on ? 1f : 0f);
     public void DebugHideFill() => _fill.Visible = false;
 
     public void DebugHideSilk() { if (_silk != null) _silk.Visible = false; }
@@ -1160,10 +1725,11 @@ public partial class MapView : Control
 
     public void SetInternalAlpha(float alpha)
     {
-        // 0 = 关掉内部地块线；非 0 只是"打开"，实际透明度由缩放分级决定（见 ApplyTransform）。
+        // 0 = 关掉内部地块线；非 0 时用它当线中心的不透明度（默认 0.20），
+        // 远看仍由缩放分级（internal_vis）淡出。见 ApplyTransform。
         _showInternal = alpha > 0.01f;
-        _internalAlpha = alpha;
-        if (!_showInternal) _borderMat.SetShaderParameter("internal_alpha", 0f);
+        _internalAlpha = alpha > 0.01f ? alpha : 0.10f;
+        _borderMat.SetShaderParameter("internal_alpha", _showInternal ? _internalAlpha : 0f);
     }
 
     public void SelectNationById(string id)
@@ -1182,7 +1748,15 @@ public partial class MapView : Control
         _selectedNation = index;
         _fillMat.SetShaderParameter("selected_nation", index > 0 ? index : -1);
         _borderMat.SetShaderParameter("selected_nation", index > 0 ? index : -1);
+        _selectedFaction = 0;
+        _selectedParcel = 0;
+        _selLevel = index > 0 ? SelLevel.Nation : SelLevel.None;
+        _fillMat.SetShaderParameter("selected_faction", 0);
+        _fillMat.SetShaderParameter("selected_parcel", 0);
+        ApplyHighlight();
         UpdateNationPanel();
+        UpdateFactionPanel();
+        UpdateParcelPanel();
         UpdateStatus();
     }
 
@@ -1293,8 +1867,12 @@ public partial class MapView : Control
         rv.AddChild(Ui.Label("势力", 13, Palette.Muted));
         _nationTitle = Ui.Label("未选择", 24, Palette.Ink);
         rv.AddChild(_nationTitle);
-        _nationState = Ui.Label("点地图上的地块，或按 Esc 清除", 13, Palette.Muted);
+        _nationState = Ui.Label("点一下选国，再点一块地看详情；Esc 清除", 13, Palette.Muted);
+        _parcelState = Ui.Label("", 13, Palette.Muted);
+        _factionState = Ui.Label("", 13, Palette.Muted);
         rv.AddChild(_nationState);
+        rv.AddChild(_factionState);
+        rv.AddChild(_parcelState);
         _nationStats = Ui.Label("", 13, Palette.Muted);
         rv.AddChild(_nationStats);
         rv.AddChild(Ui.Sep());
@@ -1304,14 +1882,18 @@ public partial class MapView : Control
         rv.AddChild(Legend("邑", Color.FromHtml("#6b5a43")));
         rv.AddChild(Ui.Sep());
         rv.AddChild(Ui.Label("图层", 13, Palette.Muted));
-        rv.AddChild(Toggle("河流", true, v => { _showPixelRivers = v; if (_riverPixels != null) _riverPixels.Visible = v; _vectors.ShowRivers = v && _riverPixels == null; _vectors.RefreshVisibility(); }));
-        rv.AddChild(Toggle("湖泊", true, v => { _vectors.ShowLakes = v; _vectors.RefreshVisibility(); }));
-        rv.AddChild(Toggle("海岸", true, v => { _vectors.ShowCoasts = v; _vectors.RefreshVisibility(); }));
+        rv.AddChild(Toggle("河流", true, v => { _riverLayer.Visible = v; }));
+        rv.AddChild(Toggle("湖泊", true, v =>
+        {
+            _showPixelLakes = v;
+            if (_lakePixels != null) _lakePixels.Visible = v;
+        }));
+        rv.AddChild(Toggle("海岸", true, v => { _coastLayer.Visible = v; }));
         rv.AddChild(Toggle("城邑点", true, v => { _cities.Visible = v; }));
         rv.AddChild(Toggle("地名", true, v => { _showNames = v; UpdateLabels(); }));
         rv.AddChild(Toggle("国名", true, v => { _showNationNames = v; UpdateLabels(); }));
         rv.AddChild(Toggle("势力模式", false, v => SetFactionMode(v)));
-        rv.AddChild(Toggle("内部地块线", true, v => SetInternalAlpha(v ? 0.22f : 0.0f)));
+        rv.AddChild(Toggle("内部地块线", true, v => SetInternalAlpha(v ? 0.10f : 0.0f)));
         rv.AddChild(Toggle("山地", true, v => { _showMountains = v; ApplyTransform(); }));
         rv.AddChild(Toggle("山地斜线", true, v =>
         {
@@ -1421,6 +2003,8 @@ public partial class MapView : Control
                 _dragging = false;
                 if (_transformDirty) ApplyTransform(false);
                 if (mb.ButtonIndex == MouseButton.Left && _dragDistance < 6) SelectAt(mb.Position);
+                // 右键（没拖动）= 取消选择，三个层级一起清空
+                if (mb.ButtonIndex == MouseButton.Right && _dragDistance < 6) ClearSelection();
                 AcceptEvent();
             }
             return;
@@ -1452,7 +2036,7 @@ public partial class MapView : Control
             case Key.Escape: SelectNation(0); break;
             case Key.Equal: SmoothZoomAt(ViewRect().GetCenter(), 1.25f); break;
             case Key.Minus: SmoothZoomAt(ViewRect().GetCenter(), 1 / 1.25f); break;
-            case Key.B: SetInternalAlpha(_internalAlpha > 0.01f ? 0.0f : 0.22f); break;
+            case Key.B: SetInternalAlpha(_internalAlpha > 0.01f ? 0.0f : 0.10f); break;
             case Key.P: SetDebugParcels(!_debugParcels); break;
             case Key.L: _showNames = !_showNames; UpdateLabels(); break;
             default: return;

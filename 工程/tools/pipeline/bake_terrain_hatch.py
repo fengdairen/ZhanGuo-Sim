@@ -21,11 +21,11 @@ from PIL import Image, ImageDraw
 
 REPO = Path(__file__).resolve().parents[3]
 ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
-BORDERS = REPO / "data/map/borders.json"
+PARCEL_NAMES = REPO / "data/map/parcel_names.csv"
 
 WIDTH = 8192          # 斜线不需要 16K
-STRIPE_WORLD = 14.0   # 线宽（世界像素）——"粗"
-GAP_WORLD = 40.0      # 周期（世界像素）——"大间隙"
+STRIPE_WORLD = 42.0   # 线宽（世界像素）——2026-12-05：14 → 42（×3）
+GAP_WORLD = 84.0      # 周期（世界像素）——40 → 84：条宽 : 间隙 = 1 : 1
 
 
 def main() -> int:
@@ -36,10 +36,19 @@ def main() -> int:
     h = round(canvas[1] * w / canvas[0])
     scale = w / canvas[0]
 
-    # 形状取自像素图（像素即真相）：ring 为空的"像素桩" claim 也能上斜线。
-    # 老写法按 claim 的 ring 光栅化，新建地块（ring=[]）永远画不到。
-    claims = [c for c in json.loads(BORDERS.read_text(encoding="utf-8"))["claims"]
-              if (c.get("terrain") or "plain") == "mountain"]
+    # 形状取自像素图（像素即真相）；地形等第取自 parcel_names.csv（矢量 claims 已删）。
+    claims: list[dict] = []
+    if PARCEL_NAMES.exists():
+        import csv as _csv
+        with PARCEL_NAMES.open(encoding="utf-8-sig", newline="") as fh:
+            for r in _csv.DictReader(fh):
+                if (r.get("terrain") or "") != "mountain":
+                    continue
+                try:
+                    pid = int(r["parcel_id"])
+                except (KeyError, ValueError):
+                    continue
+                claims.append({"id": f"p{pid:04d}"})
 
     id_path = ASSETS / "parcel_id_8192.png.bin"
     arr = np.asarray(Image.open(id_path))

@@ -217,6 +217,8 @@ def main() -> int:
         for it in auto:
             pid = it["parcel"]
             px = collect(ids, pid, tuple(it["seed"]))
+            if len(px) != it["size"]:
+                continue          # 组件已经变了，别冒险并
             for x, y in px:
                 ids[y, x] = it["suggest"]
                 changed += 1

@@ -1,0 +1,58 @@
+{
+ "review": [
+  {
+   "parcel": 843,
+   "name": "山",
+   "size": 2,
+   "seed": [
+    5842,
+    1572
+   ],
+   "neighbours": [
+    {
+     "id": 836,
+     "name": "白檀",
+     "share": 0.333
+    },
+    {
+     "id": 846,
+     "name": "山",
+     "share": 0.333
+    },
+    {
+     "id": 849,
+     "name": "白狼",
+     "share": 0.333
+    }
+   ],
+   "suggest": 836,
+   "suggest_name": "白檀",
+   "share": 0.333
+  },
+  {
+   "parcel": 640,
+   "name": "猗氏",
+   "size": 295,
+   "seed": [
+    3155,
+    3891
+   ],
+   "neighbours": [
+    {
+     "id": 633,
+     "name": "中条山",
+     "share": 0.929
+    },
+    {
+     "id": 639,
+     "name": "修鱼",
+     "share": 0.071
+    }
+   ],
+   "suggest": 633,
+   "suggest_name": "中条山",
+   "share": 0.929
+  }
+ ],
+ "auto_count": 0
+}

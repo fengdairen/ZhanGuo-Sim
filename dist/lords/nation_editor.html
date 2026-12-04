@@ -160,16 +160,17 @@ function renderFactions(){
   if(!cur) return;
   const base=document.getElementById('fColor').value || '#999999';
   for(const f of factionsOf(cur.id)){
+    const c=f.lcolor||f.color||'#cccccc';
     const tr=document.createElement('tr');
     tr.innerHTML=`<td><input value="${(f.ltag||f.name||'').replace(/"/g,'&quot;')}"></td>
       <td><input value="${(f.subltag||'').replace(/"/g,'&quot;')}"></td>
-      <td><input value="${f.lcolor||f.color||'#cccccc'}"></td>
-      <td><span class="sw" style="display:inline-block;background:${mixHex(base,f.lcolor||f.color||'#cccccc')}"></span></td>
+      <td><input type="color" value="${c}"><input value="${c}" size="8"></td>
+      <td><span class="sw" style="display:inline-block;background:${mixHex(base,c)}"></span></td>
       <td><button title="删除">✕</button></td>`;
     const inputs=tr.querySelectorAll('input');
     const tagI=inputs[0], subI=inputs[1], colPick=inputs[2], colHex=inputs[3];
     const del=tr.querySelector('button');
-    if(!tagI||!subI||!colPick||!colHex||!del) return;
+    if(!tagI||!subI||!colPick||!colHex||!del){ console.error('势力行结构异常，跳过', f); continue; }
     tr.onclick=()=>{ activeFac=f; renderFactions(); };
     if(activeFac===f) tr.style.outline='2px solid var(--accent)';
     tagI.oninput=()=>{f.ltag=tagI.value; dirty=true;};

@@ -6,7 +6,8 @@
 
 处理规则
     小于 --auto-max 像素（默认 100）的碎块 → 直接并入接触边界最多的邻居；
-    更大的碎块 → 不自动改，写进 fragment_review.json，交给 review 工具人工判断；
+    更大的碎块 → 不自动改，写进 data/map/parcel_fragment_review.json 备查；
+    要批量并，可用 apply_fragment_review.py。
     湖泊（1500+）和 0（海/无主）不参与。
 
 用法

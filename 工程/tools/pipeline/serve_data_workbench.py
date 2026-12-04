@@ -283,14 +283,6 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(pipeline_status())
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
-        if self.path.startswith("/api/parcel/fragments"):
-            try:
-                f = ROOT / "data/map/parcel_fragment_review.json"
-                if not f.exists():
-                    return self._json({"review": [], "auto_count": 0})
-                return self._json(json.loads(f.read_text(encoding="utf-8")))
-            except Exception as e:
-                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/parcel/owners/meta"):
             try:
                 import numpy as np

@@ -62,17 +62,6 @@ public partial class MainWindow : Window
             }));
 
         Cards.Children.Add(Card(
-            "碎块复核",
-            "地块被河/他块切出的小碎块：逐个看、决定并入谁。小的自动并，剩下的在这里判。",
-            "可用", true,
-            async () =>
-            {
-                var ok = await ServerHost.EnsureAsync(SetStatus);
-                if (!ok) return;
-                OpenEditor("/lords/fragment_review.html");
-            }));
-
-        Cards.Children.Add(Card(
             "地块归属",
             "按地块刷国家与势力：选国 → 左键刷、右键擦。归属表是渲染与税基的来源。",
             "可用", true,

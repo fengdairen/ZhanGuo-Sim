@@ -9,7 +9,7 @@
 
 自动规则：细条连通块 ≤ --auto-max 像素，且 W 占绝对多数（≥60%），且原地块还有别的像素
         （不会把整块地并没）→ 并给 W。
-其余写进复核清单，交给 fragment_review 工具人工判。
+其余写进 data/map/parcel_fragment_review.json 备查（要批量并可用 apply_fragment_review.py）。
 
 用法
     & "<python>" 工程\\tools\\pipeline\\fix_river_spills.py            # 只报告

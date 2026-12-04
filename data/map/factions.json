@@ -435,6 +435,132 @@
    "lcolor": "#26456e",
    "name": "姑蔑王",
    "color": "#26456e"
+  },
+  {
+   "id": "fmx8o1lkx",
+   "nation": "chu",
+   "ltag": "下邳君",
+   "subltag": "",
+   "lcolor": "#e12c2c",
+   "name": "下邳君",
+   "color": "#e12c2c"
+  },
+  {
+   "id": "fmx8o1xch",
+   "nation": "chu",
+   "ltag": "郚公",
+   "subltag": "",
+   "lcolor": "#f26b38",
+   "name": "郚公",
+   "color": "#f26b38"
+  },
+  {
+   "id": "fmx8o1zzw",
+   "nation": "chu",
+   "ltag": "徐君",
+   "subltag": "",
+   "lcolor": "#b79ac0",
+   "name": "徐君",
+   "color": "#b79ac0"
+  },
+  {
+   "id": "fmx8o22my",
+   "nation": "chu",
+   "ltag": "孙氏",
+   "subltag": "",
+   "lcolor": "#c8b6d9",
+   "name": "孙氏",
+   "color": "#c8b6d9"
+  },
+  {
+   "id": "fmx8o2597",
+   "nation": "chu",
+   "ltag": "申氏",
+   "subltag": "",
+   "lcolor": "#2b3a8f",
+   "name": "申氏",
+   "color": "#2b3a8f"
+  },
+  {
+   "id": "fmx8o282n",
+   "nation": "chu",
+   "ltag": "下蔡君",
+   "subltag": "",
+   "lcolor": "#003153",
+   "name": "下蔡君",
+   "color": "#003153"
+  },
+  {
+   "id": "fmx8o2akh",
+   "nation": "chu",
+   "ltag": "斗氏",
+   "subltag": "",
+   "lcolor": "#4e8fa8",
+   "name": "斗氏",
+   "color": "#4e8fa8"
+  },
+  {
+   "id": "fmx8o2ds3",
+   "nation": "chu",
+   "ltag": "寿春君",
+   "subltag": "",
+   "lcolor": "#7fa86a",
+   "name": "寿春君",
+   "color": "#7fa86a"
+  },
+  {
+   "id": "fmx8o2i3g",
+   "nation": "chu",
+   "ltag": "昭家",
+   "subltag": "",
+   "lcolor": "#e8c547",
+   "name": "昭家",
+   "color": "#e8c547"
+  },
+  {
+   "id": "fmx8o2m1a",
+   "nation": "chu",
+   "ltag": "景家",
+   "subltag": "",
+   "lcolor": "#5d6b3a",
+   "name": "景家",
+   "color": "#5d6b3a"
+  },
+  {
+   "id": "fmx8o2qm1",
+   "nation": "chu",
+   "ltag": "上庸君",
+   "subltag": "",
+   "lcolor": "#d9a441",
+   "name": "上庸君",
+   "color": "#d9a441"
+  },
+  {
+   "id": "fmx8o2tbx",
+   "nation": "chu",
+   "ltag": "黄氏",
+   "subltag": "",
+   "lcolor": "#e8a33d",
+   "name": "黄氏",
+   "color": "#e8a33d"
+  },
+  {
+   "id": "fmx8o2w4s",
+   "nation": "chu",
+   "ltag": "屈家",
+   "subltag": "",
+   "lcolor": "#c79a4b",
+   "name": "屈家",
+   "color": "#c79a4b"
+  },
+  {
+   "id": "fmx8o34up",
+   "nation": "chu",
+   "ltag": "鄂君",
+   "subltag": "",
+   "lcolor": "#f3e9d2",
+   "name": "鄂君",
+   "color": "#f3e9d2"
   }
  ]
 }

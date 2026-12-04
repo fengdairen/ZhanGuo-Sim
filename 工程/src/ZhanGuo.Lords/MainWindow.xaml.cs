@@ -8,7 +8,7 @@ namespace ZhanGuo.Lords;
 public partial class MainWindow : Window
 {
     private readonly string _repo = Repo.Locate();
-    private EditorWindow? _editor;
+    private readonly Dictionary<string, EditorWindow> _editors = new();
 
     public MainWindow()
     {
@@ -130,22 +130,23 @@ public partial class MainWindow : Window
 
     private void OpenEditor(string path)
     {
+        // 每个编辑器一个独立窗口：可以同时开着地块/归属/国家
         var url = ServerHost.Url(path);
-        if (_editor is { IsVisible: true })
+        if (_editors.TryGetValue(path, out var open) && open.IsVisible)
         {
-            _editor.Navigate(url);
-            _editor.Activate();
+            open.Activate();
             return;
         }
-        _editor = new EditorWindow(url, _repo) { Owner = this };
-        _editor.Closed += (_, _) => _editor = null;
-        _editor.Show();
+        var win = new EditorWindow(url, _repo) { Owner = this };
+        _editors[path] = win;
+        win.Closed += (_, _) => _editors.Remove(path);
+        win.Show();
         SetStatus("已打开 " + url);
     }
 
     protected override void OnClosed(EventArgs e)
     {
-        _editor?.Close();
+        foreach (var w in _editors.Values.ToArray()) w.Close();
         base.OnClosed(e);
     }
 }

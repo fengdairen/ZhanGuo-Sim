@@ -283,6 +283,61 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(pipeline_status())
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
+        if self.path.startswith("/api/parcel/owners/meta"):
+            try:
+                import numpy as np
+                from PIL import Image
+                cache = getattr(self.server, "_parcel_meta_cache", None)
+                stamp = PARCEL_ID.stat().st_mtime if PARCEL_ID.exists() else 0
+                if cache and cache.get("stamp") == stamp:
+                    return self._json(cache["data"])
+                if not PARCEL_ID.exists():
+                    return self._json({"error": "parcel_id missing"}, 404)
+                with Image.open(PARCEL_ID) as im:
+                    arr = np.asarray(im)
+                ids = arr[:, :, 0].astype(np.uint16) | (arr[:, :, 1].astype(np.uint16) << 8)
+                uniq, counts = np.unique(ids, return_counts=True)
+                info = {}
+                if BORDERS.exists():
+                    doc = json.loads(BORDERS.read_text(encoding="utf-8"))
+                    for c in doc.get("claims") or []:
+                        try:
+                            pid = int(str(c.get("id", "")).lstrip("pP"))
+                        except ValueError:
+                            continue
+                        info[pid] = {"name": (c.get("name") or "") + (c.get("kind") or ""),
+                                     "terrain": c.get("terrain") or "",
+                                     "settlement": c.get("settlement") or ""}
+                lakes = {}
+                wm = ROOT / "data/map/water/water_meta.csv"
+                if wm.exists():
+                    import csv as _csv
+                    with wm.open(encoding="utf-8") as fh:
+                        for r in _csv.DictReader(fh):
+                            if r.get("kind") == "lake":
+                                lakes[1500 + int(r["id"]) - 183] = r.get("name") or ""
+                parcels = []
+                for pid, n in zip(uniq.tolist(), counts.tolist()):
+                    if pid == 0:
+                        continue
+                    is_lake = pid >= 1500
+                    meta = info.get(pid) or {}
+                    parcels.append({
+                        "id": int(pid),
+                        "key": "p%04d" % pid,
+                        "name": lakes.get(pid, "") if is_lake else meta.get("name", ""),
+                        "terrain": "lake" if is_lake else meta.get("terrain", ""),
+                        "settlement": "" if is_lake else meta.get("settlement", ""),
+                        "px": int(n),
+                        "lake": is_lake,
+                    })
+                parcels.sort(key=lambda x: x["id"])
+                data = {"parcels": parcels, "count": len(parcels),
+                        "lake_count": sum(1 for x in parcels if x["lake"])}
+                self.server._parcel_meta_cache = {"stamp": stamp, "data": data}
+                return self._json(data)
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/parcel_owners/load"):
             try:
                 import csv
@@ -876,6 +931,11 @@ class Handler(SimpleHTTPRequestHandler):
                 buf = ["parcel_id,nation,faction"]
                 owned = 0
                 for pid in sorted(own.keys()):
+                    try:
+                        if int(str(pid).lstrip("pP")) >= 1500:
+                            continue   # 湖泊强制无归属
+                    except ValueError:
+                        continue
                     o = own.get(pid) or {}
                     nat = (o.get("n") or "").strip()
                     if not nat:

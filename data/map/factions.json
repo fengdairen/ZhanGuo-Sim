@@ -120,6 +120,321 @@
    "subltag": "",
    "lcolor": "",
    "color": "#cccccc"
+  },
+  {
+   "id": "fmx8di6gw",
+   "nation": "lu",
+   "ltag": "孟孙氏",
+   "subltag": "",
+   "lcolor": "#c0392b",
+   "name": "孟孙氏",
+   "color": "#c0392b"
+  },
+  {
+   "id": "fmx8dig80",
+   "nation": "lu",
+   "ltag": "叔孙氏",
+   "subltag": "",
+   "lcolor": "#c0392b",
+   "name": "叔孙氏",
+   "color": "#c0392b"
+  },
+  {
+   "id": "fmx8dmkur",
+   "nation": "wei",
+   "ltag": "中山将军",
+   "subltag": "",
+   "lcolor": "#8e44ad",
+   "name": "中山将军",
+   "color": "#8e44ad"
+  },
+  {
+   "id": "fmx8dmukc",
+   "nation": "wei",
+   "ltag": "榆次大夫",
+   "subltag": "",
+   "lcolor": "#8e44ad",
+   "name": "榆次大夫",
+   "color": "#8e44ad"
+  },
+  {
+   "id": "fmx8dmy2i",
+   "nation": "wei",
+   "ltag": "邺城大夫",
+   "subltag": "",
+   "lcolor": "#8e44ad",
+   "name": "邺城大夫",
+   "color": "#8e44ad"
+  },
+  {
+   "id": "fmx8dn277",
+   "nation": "wei",
+   "ltag": "河西将军",
+   "subltag": "",
+   "lcolor": "#8e44ad",
+   "name": "河西将军",
+   "color": "#8e44ad"
+  },
+  {
+   "id": "fmx8dn6cv",
+   "nation": "wei",
+   "ltag": "成阳大夫",
+   "subltag": "",
+   "lcolor": "#8e44ad",
+   "name": "成阳大夫",
+   "color": "#8e44ad"
+  },
+  {
+   "id": "fmx8dnat6",
+   "nation": "wei",
+   "ltag": "猗氏",
+   "subltag": "",
+   "lcolor": "#8e44ad",
+   "name": "猗氏",
+   "color": "#8e44ad"
+  },
+  {
+   "id": "fmx8dnlif",
+   "nation": "wei",
+   "ltag": "大梁君",
+   "subltag": "",
+   "lcolor": "#8e44ad",
+   "name": "大梁君",
+   "color": "#8e44ad"
+  },
+  {
+   "id": "fmx8dntzl",
+   "nation": "wei",
+   "ltag": "仪台大夫",
+   "subltag": "",
+   "lcolor": "#8e44ad",
+   "name": "仪台大夫",
+   "color": "#8e44ad"
+  },
+  {
+   "id": "fmx8dokrf",
+   "nation": "han",
+   "ltag": "祁县大夫",
+   "subltag": "",
+   "lcolor": "#000cb3",
+   "name": "祁县大夫",
+   "color": "#000cb3"
+  },
+  {
+   "id": "fmx8dorfo",
+   "nation": "han",
+   "ltag": "平阳大夫",
+   "subltag": "",
+   "lcolor": "#000cb3",
+   "name": "平阳大夫",
+   "color": "#000cb3"
+  },
+  {
+   "id": "fmx8dp5lc",
+   "nation": "han",
+   "ltag": "小黄大夫",
+   "subltag": "",
+   "lcolor": "#000cb3",
+   "name": "小黄大夫",
+   "color": "#000cb3"
+  },
+  {
+   "id": "fmx8dpdmk",
+   "nation": "han",
+   "ltag": "长平大夫",
+   "subltag": "",
+   "lcolor": "#000cb3",
+   "name": "长平大夫",
+   "color": "#000cb3"
+  },
+  {
+   "id": "fmx8dpu6s",
+   "nation": "han",
+   "ltag": "铜鞮大夫",
+   "subltag": "",
+   "lcolor": "#000cb3",
+   "name": "铜鞮大夫",
+   "color": "#000cb3"
+  },
+  {
+   "id": "fmx8dqzlh",
+   "nation": "zhao",
+   "ltag": "晋中宗族",
+   "subltag": "",
+   "lcolor": "#16a085",
+   "name": "晋中宗族",
+   "color": "#16a085"
+  },
+  {
+   "id": "fmx8dr5vg",
+   "nation": "zhao",
+   "ltag": "代人",
+   "subltag": "",
+   "lcolor": "#16a085",
+   "name": "代人",
+   "color": "#16a085"
+  },
+  {
+   "id": "fmx8dr832",
+   "nation": "zhao",
+   "ltag": "邯郸大夫",
+   "subltag": "",
+   "lcolor": "#16a085",
+   "name": "邯郸大夫",
+   "color": "#16a085"
+  },
+  {
+   "id": "fmx8ds6kt",
+   "nation": "qin",
+   "ltag": "由氏",
+   "subltag": "",
+   "lcolor": "#2c3e50",
+   "name": "由氏",
+   "color": "#2c3e50"
+  },
+  {
+   "id": "fmx8ds9v3",
+   "nation": "qin",
+   "ltag": "蹇氏",
+   "subltag": "",
+   "lcolor": "#2c3e50",
+   "name": "蹇氏",
+   "color": "#2c3e50"
+  },
+  {
+   "id": "fmx8dsd5f",
+   "nation": "qin",
+   "ltag": "百里氏",
+   "subltag": "",
+   "lcolor": "#2c3e50",
+   "name": "百里氏",
+   "color": "#2c3e50"
+  },
+  {
+   "id": "fmx8dsg6h",
+   "nation": "qin",
+   "ltag": "子车氏",
+   "subltag": "",
+   "lcolor": "#2c3e50",
+   "name": "子车氏",
+   "color": "#2c3e50"
+  },
+  {
+   "id": "fmx8dsicx",
+   "nation": "qin",
+   "ltag": "甘氏",
+   "subltag": "",
+   "lcolor": "#2c3e50",
+   "name": "甘氏",
+   "color": "#2c3e50"
+  },
+  {
+   "id": "fmx8dskrz",
+   "nation": "qin",
+   "ltag": "杜氏",
+   "subltag": "",
+   "lcolor": "#2c3e50",
+   "name": "杜氏",
+   "color": "#2c3e50"
+  },
+  {
+   "id": "fmx8dsrjw",
+   "nation": "yue",
+   "ltag": "滕君",
+   "subltag": "",
+   "lcolor": "#2ad4fe",
+   "name": "滕君",
+   "color": "#2ad4fe"
+  },
+  {
+   "id": "fmx8dsv2q",
+   "nation": "yue",
+   "ltag": "鄫君",
+   "subltag": "",
+   "lcolor": "#2ad4fe",
+   "name": "鄫君",
+   "color": "#2ad4fe"
+  },
+  {
+   "id": "fmx8dsz19",
+   "nation": "yue",
+   "ltag": "薛君",
+   "subltag": "",
+   "lcolor": "#2ad4fe",
+   "name": "薛君",
+   "color": "#2ad4fe"
+  },
+  {
+   "id": "fmx8dt2a6",
+   "nation": "yue",
+   "ltag": "郯君",
+   "subltag": "",
+   "lcolor": "#2ad4fe",
+   "name": "郯君",
+   "color": "#2ad4fe"
+  },
+  {
+   "id": "fmx8dt5ul",
+   "nation": "yue",
+   "ltag": "干王",
+   "subltag": "",
+   "lcolor": "#2ad4fe",
+   "name": "干王",
+   "color": "#2ad4fe"
+  },
+  {
+   "id": "fmx8dtbv8",
+   "nation": "yue",
+   "ltag": "荆王",
+   "subltag": "",
+   "lcolor": "#2ad4fe",
+   "name": "荆王",
+   "color": "#2ad4fe"
+  },
+  {
+   "id": "fmx8dteqg",
+   "nation": "yue",
+   "ltag": "句王",
+   "subltag": "",
+   "lcolor": "#2ad4fe",
+   "name": "句王",
+   "color": "#2ad4fe"
+  },
+  {
+   "id": "fmx8dtime",
+   "nation": "yue",
+   "ltag": "烈王",
+   "subltag": "",
+   "lcolor": "#2ad4fe",
+   "name": "烈王",
+   "color": "#2ad4fe"
+  },
+  {
+   "id": "fmx8dto86",
+   "nation": "yue",
+   "ltag": "摇王",
+   "subltag": "",
+   "lcolor": "#2ad4fe",
+   "name": "摇王",
+   "color": "#2ad4fe"
+  },
+  {
+   "id": "fmx8dtrca",
+   "nation": "yue",
+   "ltag": "余干王",
+   "subltag": "",
+   "lcolor": "#2ad4fe",
+   "name": "余干王",
+   "color": "#2ad4fe"
+  },
+  {
+   "id": "fmx8dtv9m",
+   "nation": "yue",
+   "ltag": "姑蔑王",
+   "subltag": "",
+   "lcolor": "#2ad4fe",
+   "name": "姑蔑王",
+   "color": "#2ad4fe"
   }
  ]
 }

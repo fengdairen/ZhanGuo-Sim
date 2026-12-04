@@ -70,13 +70,13 @@
       </div>
     </div>
 
-    <h4>矿物色板（点一个即用；也可用上面的取色器自由选）</h4>
+    <h4>矿物色板（点一行势力后再点色板 = 改它的色；没选势力时改国色）</h4>
     <div id="palette"></div>
 
     <h4>地方势力（lcolor 会与国色中和，显示为实际颜色）</h4>
     <table id="factions">
-      <thead><tr><th style="width:30%">ltag 势力名</th><th style="width:22%">subltag</th>
-        <th style="width:24%">lcolor</th><th style="width:14%">中和后</th><th></th></tr></thead>
+      <thead><tr><th style="width:16%">id</th><th style="width:24%">ltag 势力名</th><th style="width:18%">subltag</th>
+        <th style="width:20%">lcolor</th><th style="width:12%">中和后</th><th></th></tr></thead>
       <tbody></tbody>
     </table>
     <div style="margin-top:8px"><button id="bAddFac">＋ 添加势力</button></div>
@@ -109,7 +109,7 @@ const MINERALS = [
   ['蛋壳','#f0e6d2'],['米色','#e6d5b8'],['苍青','#55707a'],['青灰','#6f7f83']
 ];
 
-let nations=[], factions=[], cur=null, dirty=false;
+let nations=[], factions=[], cur=null, dirty=false, activeFac=null;
 
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('on');
   clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),1800);}
@@ -140,8 +140,15 @@ function renderPalette(){
   for(const [name,hex] of MINERALS){
     const i=document.createElement('i');
     i.style.background=hex; i.title=name+' '+hex;
-    i.onclick=()=>{document.getElementById('fColor').value=hex; document.getElementById('fColorHex').value=hex;
-      touch();};
+    i.onclick=()=>{
+      if(activeFac){
+        activeFac.lcolor=hex; dirty=true; renderFactions();
+      } else {
+        document.getElementById('fColor').value=hex;
+        document.getElementById('fColorHex').value=hex;
+        touch();
+      }
+    };
     p.appendChild(i);
   }
 }
@@ -159,12 +166,18 @@ function renderFactions(){
       <td><input value="${f.lcolor||f.color||'#cccccc'}"></td>
       <td><span class="sw" style="display:inline-block;background:${mixHex(base,f.lcolor||f.color||'#cccccc')}"></span></td>
       <td><button title="删除">✕</button></td>`;
-    const [tagI,subI,colI]=tr.querySelectorAll('input');
+    const inputs=tr.querySelectorAll('input');
+    const tagI=inputs[0], subI=inputs[1], colPick=inputs[2], colHex=inputs[3];
     const del=tr.querySelector('button');
-    if(!tagI||!subI||!colI||!del) return;
+    if(!tagI||!subI||!colPick||!colHex||!del) return;
+    tr.onclick=()=>{ activeFac=f; renderFactions(); };
+    if(activeFac===f) tr.style.outline='2px solid var(--accent)';
     tagI.oninput=()=>{f.ltag=tagI.value; dirty=true;};
     subI.oninput=()=>{f.subltag=subI.value; dirty=true;};
-    colI.oninput=()=>{f.lcolor=colI.value.trim(); tr.querySelectorAll('.sw')[0].style.background=mixHex(base,f.lcolor); dirty=true;};
+    colHex.oninput=()=>{ f.lcolor=colHex.value.trim(); if(/^#[0-9a-fA-F]{6}$/.test(f.lcolor)) colPick.value=f.lcolor;
+      tr.querySelectorAll('.sw')[0].style.background=mixHex(base,f.lcolor); dirty=true; };
+    colPick.oninput=()=>{ f.lcolor=colPick.value; colHex.value=colPick.value;
+      tr.querySelectorAll('.sw')[0].style.background=mixHex(base,f.lcolor); dirty=true; };
     del.onclick=()=>{factions=factions.filter(x=>x!==f); dirty=true; renderFactions();};
     tb.appendChild(tr);
   }
@@ -184,6 +197,7 @@ function select(id){
   const c=cur.color||'#999999';
   document.getElementById('fColor').value=c;
   document.getElementById('fColorHex').value=c;
+  activeFac=null;
   renderFactions();
 }
 

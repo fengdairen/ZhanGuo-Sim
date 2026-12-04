@@ -66,6 +66,11 @@ PIPELINE = {
         "args": [],
         "output": "parcel_terrain_hatch_8192.png.bin",
     },
+    "parts": {
+        "script": "tools/pipeline/bake_nation_parts.py",
+        "args": [],
+        "output": "nation_parts.json",
+    },
 }
 
 _pipeline_lock = threading.Lock()
@@ -151,6 +156,7 @@ BAKE_SCRIPTS = {
     "dist": "bake_parcel_dist.py",
     "owners": "derive_parcel_owners.py",
     "terrain": "bake_terrain_hatch.py",
+    "parts": "bake_nation_parts.py",
     "id": "bake_parcel_id.py",
     "border": "bake_parcel_border.py",
     "graph": "bake_river_graph.py",

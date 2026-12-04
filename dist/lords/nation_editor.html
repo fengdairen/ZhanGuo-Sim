@@ -161,8 +161,10 @@ function renderFactions(){
   const base=document.getElementById('fColor').value || '#999999';
   for(const f of factionsOf(cur.id)){
     const c=f.lcolor||f.color||'#cccccc';
+    const fid=(f.id||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     const tr=document.createElement('tr');
-    tr.innerHTML=`<td><input value="${(f.ltag||f.name||'').replace(/"/g,'&quot;')}"></td>
+    tr.innerHTML=`<td><span class="muted" title="势力 id（只读）">${fid}</span></td>
+      <td><input value="${(f.ltag||f.name||'').replace(/"/g,'&quot;')}"></td>
       <td><input value="${(f.subltag||'').replace(/"/g,'&quot;')}"></td>
       <td><input type="color" value="${c}"><input value="${c}" size="8"></td>
       <td><span class="sw" style="display:inline-block;background:${mixHex(base,c)}"></span></td>

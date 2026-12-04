@@ -46,6 +46,7 @@
   <button id="tErase" title="橡皮 (E)：按粗细擦">橡皮</button>
   <button id="tPick" title="取色 (I)">取色</button>
   <button id="tSelect" title="选择 (V)：点地块查看与改名">选择</button>
+  <button id="tFmt" title="格式刷 (F)：把地形/居所类型刷到别的块（先取格式）">格式刷</button>
   <span class="k">当前</span><span id="sw"></span><b id="curId">—</b><span id="curName" class="k"></span>
   <button id="bNew" title="新建地块">新建</button>
   <button id="bClear" title="清空当前地块">清空</button>
@@ -99,6 +100,10 @@
     <option value="shuniu">枢纽要塞</option>
     <option value="xiandao">险道</option>
   </select>
+  <div class="row" style="margin-top:6px;font-size:12px;align-items:center">
+    <button id="bTakeFmt" title="把当前地块的地形/居所类型存成格式，再用「格式刷 F」刷到别的块">取格式</button>
+    <span id="fmtText" style="color:#6b5a44;margin-left:6px">格式刷：未取</span>
+  </div>
   <div class="row" style="margin-top:8px;font-size:12px;color:#6b5a44">
     <span id="nameState">改动自动保存</span>
   </div>
@@ -408,6 +413,46 @@ async function saveName(manual){
   }
 }
 
+// ── 格式刷：把「地形 + 居所类型」存成一份格式，刷到别的块 ──
+const TERRAIN_LABEL={mountain:'山地',lake:'湖泊',wetland:'湿地',settlement:'居所'};
+const SETTLE_LABEL={dacheng:'大城诸邑',xingluo:'星罗诸邑',yicheng:'一城广野',buluo:'野地部族',shuniu:'枢纽要塞',xiandao:'险道'};
+let fmtPreset=null;
+function fmtLabel(p){
+  if(!p) return '未取';
+  const t=TERRAIN_LABEL[p.terrain]||p.terrain;
+  return p.terrain==='settlement' ? t+'·'+(SETTLE_LABEL[p.settlement]||p.settlement||'一城广野') : t;
+}
+function renderFmt(){
+  const el=document.getElementById('fmtText'); if(!el) return;
+  el.textContent='格式刷：'+(fmtPreset?fmtLabel(fmtPreset):'未取（选一块后点「取格式」）');
+}
+function takeFormat(){
+  if(!curId) return toast('先选一个地块');
+  if(curId>=1500) return toast('湖泊的地形是锁定的，取不了');
+  fmtPreset={terrain:document.getElementById('terrainSel').value,
+             settlement:document.getElementById('settleSel').value};
+  renderFmt(); setTool('fmt');
+  toast('已取格式：'+fmtLabel(fmtPreset)+'，去点要刷的块');
+}
+async function applyFormat(id){
+  if(!fmtPreset) return;
+  if(id>=1500){ toast('湖泊跳过'); return; }
+  const t=fmtPreset.terrain;
+  const s=t==='settlement'?(fmtPreset.settlement||'yicheng'):'';
+  const oldT=terrains.get(id)||'settlement', oldS=settlements.get(id)||'';
+  if(oldT===t && (t!=='settlement'||oldS===s)){ toast('p'+String(id).padStart(4,'0')+' 已经是这个格式'); return; }
+  try{
+    const r=await fetch('/api/parcel/name',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({id, name:names.get(id)||'', kind:kinds.get(id)||'', terrain:t, settlement:s})});
+    const j=await r.json();
+    if(!r.ok||j.error) throw new Error(j.error||'');
+    terrains.set(id,t); settlements.set(id,s);
+    toast('已刷 p'+String(id).padStart(4,'0')+' → '+fmtLabel(fmtPreset));
+    if(id===curId) syncPanel();
+    draw();
+  }catch(e){ toast('刷失败：'+e.message); }
+}
+
 async function toggleRiver(on){
   if(on && !water){
     toast('载入河流图层…');
@@ -447,6 +492,16 @@ cv.addEventListener('pointerdown',e=>{
     selected=id||null;
     if(id) setCur(id);
     syncPanel(); draw();
+    return;
+  }
+  if(tool==='fmt'){
+    const id=idAt(x,y);
+    if(!id) return;
+    if(!fmtPreset){                     // 还没取格式：第一下当取样
+      setCur(id); takeFormat();
+      return;
+    }
+    applyFormat(id);
     return;
   }
   if(tool==='bucket'){
@@ -501,13 +556,14 @@ addEventListener('keydown',e=>{
   }
   if(k==='i'){setTool('pick');}
   if(k==='v'){setTool('select');}
+  if(k==='f'){setTool('fmt');}
 });
 
 function setTool(t){
   tool=t;
-  for(const [id,k] of [['tPencil','pencil'],['tBrush','brush'],['tBucket','bucket'],['tErase','erase'],['tPick','pick'],['tSelect','select']])
+  for(const [id,k] of [['tPencil','pencil'],['tBrush','brush'],['tBucket','bucket'],['tErase','erase'],['tPick','pick'],['tSelect','select'],['tFmt','fmt']])
     document.getElementById(id).classList.toggle('on',t===k);
-  cv.style.cursor=t==='pick'?'copy':(t==='select'?'pointer':'crosshair');
+  cv.style.cursor=t==='pick'?'copy':(t==='select'?'pointer':(t==='fmt'?'cell':'crosshair'));
   draw();
 }
 
@@ -520,6 +576,8 @@ document.getElementById('tErase').onclick=()=>setTool('erase');
 document.getElementById('tErase').onclick=()=>setTool('erase');
 document.getElementById('tPick').onclick=()=>setTool('pick');
 document.getElementById('tSelect').onclick=()=>setTool('select');
+document.getElementById('tFmt').onclick=()=>setTool('fmt');
+document.getElementById('bTakeFmt').onclick=takeFormat;
 document.getElementById('bNew').onclick=newParcel;
 document.getElementById('bClear').onclick=clearCurrent;
 document.getElementById('bUndo').onclick=undoLast;

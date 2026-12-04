@@ -22,26 +22,10 @@ from PIL import Image, ImageDraw
 REPO = Path(__file__).resolve().parents[3]
 ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 BORDERS = REPO / "data/map/borders.json"
-LAKES = REPO / "data/map/vector/lakes_drawn.json"
 
 WIDTH = 8192          # 斜线不需要 16K
 STRIPE_WORLD = 14.0   # 线宽（世界像素）——"粗"
 GAP_WORLD = 40.0      # 周期（世界像素）——"大间隙"
-
-
-def load_lakes():
-    if not LAKES.exists():
-        return []
-    out = []
-    for item in json.loads(LAKES.read_text(encoding="utf-8")):
-        pts = item.get("ring") or item.get("pts") if isinstance(item, dict) else item
-        if not pts:
-            continue
-        if isinstance(pts[0], (int, float)):
-            pts = list(zip(pts[0::2], pts[1::2]))
-        if len(pts) >= 3:
-            out.append(pts)
-    return out
 
 
 def main() -> int:
@@ -52,39 +36,25 @@ def main() -> int:
     h = round(canvas[1] * w / canvas[0])
     scale = w / canvas[0]
 
+    # 形状取自像素图（像素即真相）：ring 为空的"像素桩" claim 也能上斜线。
+    # 老写法按 claim 的 ring 光栅化，新建地块（ring=[]）永远画不到。
     claims = [c for c in json.loads(BORDERS.read_text(encoding="utf-8"))["claims"]
-              if c.get("ring") and (c.get("terrain") or "plain") == "mountain"]
-    print(f"mask {w}x{h}  mountain parcels {len(claims)}")
+              if (c.get("terrain") or "plain") == "mountain"]
 
-    area = np.zeros((h, w), dtype=bool)
+    id_path = ASSETS / "parcel_id_8192.png.bin"
+    arr = np.asarray(Image.open(id_path))
+    ids = (arr.astype(np.uint16) if arr.ndim == 2
+           else arr[:, :, 0].astype(np.uint16) + arr[:, :, 1].astype(np.uint16) * np.uint16(256))
+    if ids.shape != (h, w):
+        ids = np.asarray(Image.fromarray(ids).resize((w, h), Image.Resampling.NEAREST))
+    lut = np.zeros(65536, dtype=bool)
     for c in claims:
-        ring = c["ring"]
-        xs = [p[0] * scale for p in ring]
-        ys = [p[1] * scale for p in ring]
-        x0 = max(0, int(min(xs)) - 1); x1 = min(w, int(max(xs)) + 2)
-        y0 = max(0, int(min(ys)) - 1); y1 = min(h, int(max(ys)) + 2)
-        if x0 >= x1 or y0 >= y1:
+        try:
+            lut[int(str(c["id"]).lstrip("pP"))] = True
+        except (ValueError, KeyError):
             continue
-        tile = Image.new("1", (x1 - x0, y1 - y0), 0)
-        dr = ImageDraw.Draw(tile)
-        dr.polygon([((x - x0), (y - y0)) for x, y in zip(xs, ys)], fill=1)
-        for hole in c.get("holes") or []:
-            if len(hole) < 3:
-                continue
-            dr.polygon([(((p[0] * scale) - x0), ((p[1] * scale) - y0)) for p in hole], fill=0)
-        area[y0:y1, x0:x1] |= np.asarray(tile, dtype=bool)
-
-    # 湖里不做斜线
-    for ring in load_lakes():
-        xs = [p[0] * scale for p in ring]
-        ys = [p[1] * scale for p in ring]
-        x0 = max(0, int(min(xs)) - 1); x1 = min(w, int(max(xs)) + 2)
-        y0 = max(0, int(min(ys)) - 1); y1 = min(h, int(max(ys)) + 2)
-        if x0 >= x1 or y0 >= y1:
-            continue
-        tile = Image.new("1", (x1 - x0, y1 - y0), 0)
-        ImageDraw.Draw(tile).polygon([((x - x0), (y - y0)) for x, y in zip(xs, ys)], fill=1)
-        area[y0:y1, x0:x1] &= ~np.asarray(tile, dtype=bool)
+    area = lut[ids]                       # 湖(1500+)、海(0) 天然不在里面，不用再挖
+    print(f"mask {w}x{h}  mountain parcels {len(claims)}（形状取自像素图）")
 
     yy, xx = np.mgrid[0:h, 0:w]
     period = GAP_WORLD * scale

@@ -305,7 +305,11 @@ def from_authoritative(claims, index_of, nations) -> int:
 
 def main() -> int:
     d = json.loads(BORDERS.read_text(encoding="utf-8"))
-    claims = [c for c in d.get("claims") or [] if c.get("ring")]
+    all_claims = d.get("claims") or []
+    # 只有旧的 289 面回填需要几何；权威表那条路只认 pixels + 归属表。
+    # 注意别把 ring=[] 的「像素桩」滤掉——画新地块时新建的 claim 就是这种，
+    # 滤掉的话它的归属/势力永远写不进运行时表（p0924 就是这么"烘焙不上"的）。
+    claims = [c for c in all_claims if c.get("ring")]
     canvas = tuple(d.get("canvas") or (9101, 8509))
     w, h = RES, round(canvas[1] * RES / canvas[0])
     s = RES / canvas[0]
@@ -322,7 +326,7 @@ def main() -> int:
 
     # 有权威表就以它为准（控制台写的就是它）；否则退回旧 289 面回填
     if AUTHORITATIVE.exists():
-        return from_authoritative(claims, index_of, nations)
+        return from_authoritative(all_claims, index_of, nations)
 
     by_index = {meta_index[n["id"]]: n for n in nations if n["id"] in meta_index}
     if len(by_index) != len(nations):

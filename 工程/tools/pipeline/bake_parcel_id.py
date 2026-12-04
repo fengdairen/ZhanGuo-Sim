@@ -67,9 +67,11 @@ def load_lakes():
     return out
 
 
-def load_claims() -> tuple[list[dict], tuple[int, int]]:
+def load_claims(require_ring: bool = True) -> tuple[list[dict], tuple[int, int]]:
+    """require_ring=False：只取身份（id/名字/类别/地形），给只刷名字/调色板用。
+    画 ID 图那条路必须要有 ring——新建地块是 ring=[] 的"像素桩"。"""
     d = json.loads(BORDERS.read_text(encoding="utf-8"))
-    claims = [c for c in d.get("claims") or [] if c.get("ring")]
+    claims = [c for c in d.get("claims") or [] if (c.get("ring") or not require_ring)]
     canvas = tuple(d.get("canvas") or (9101, 8509))
     return claims, canvas  # type: ignore[return-value]
 
@@ -374,7 +376,7 @@ def main() -> int:
     if existing.exists() and not args.redraw:
         print("[guard] parcel_id 已存在，按“像素即真相”跳过重画。")
         print("        只刷新名字/调色板（parcel_colors.csv）。要从 claims 重画加 --redraw。")
-        _claims, _canvas = load_claims()
+        _claims, _canvas = load_claims(require_ring=False)
         if _claims:
             write_palette(_claims)
             print(f"        已刷新 parcel_colors.csv（{len(_claims)} 条，名字按双名法合成）")

@@ -57,6 +57,16 @@ const cv=document.getElementById('cv'), ctx=cv.getContext('2d',{alpha:false});
 let W=0,H=0, ids=null, wids=null, items=[], names=new Map(), idx=0;
 const decisions=[];   // {parcel, seed, target|null, keep:boolean}
 let pendingEdits=[];
+let stateSig='';
+function saveState(){
+  try{
+    localStorage.setItem('frag.review', JSON.stringify({
+      sig: stateSig, idx, decisions, pendingEdits: pendingEdits.slice(-200000)
+    }));
+  }catch(_){}
+}
+let stateTimer=null;
+function saveStateSoon(){ clearTimeout(stateTimer); stateTimer=setTimeout(saveState, 400); }
 const ZOOM=14;
 
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('on');
@@ -128,7 +138,8 @@ function draw(){
 
 function render(){
   const it=current();
-  document.getElementById('prog').textContent = `第 ${Math.min(idx+1,items.length)} / ${items.length}`;
+  document.getElementById('prog').textContent =
+    `第 ${Math.min(idx+1,items.length)} / ${items.length}` + (pendingEdits.length ? ` · 未保存 ${pendingEdits.length} px` : '');
   if(!it){
     document.getElementById('cur').textContent='全部看完';
     document.getElementById('nbs').innerHTML='';
@@ -163,14 +174,14 @@ function applyMerge(target){
   decisions.push({parcel:it.parcel, seed:it.seed, size:px.length, target});
   for(const [x,y] of px) ids[y*W+x]=target;
   pendingEdits.push(...edits);
-  idx++; render();
+  idx++; saveStateSoon(); render();
   toast(`p${it.parcel} 的 ${px.length} px → p${target}`);
 }
 
 document.getElementById('bSuggest').onclick=()=>{const it=current(); if(it) applyMerge(it.suggest);};
 document.getElementById('bPick').onclick=()=>{const it=current(); if(it) applyMerge(+document.getElementById('pickNb').value);};
-document.getElementById('bKeep').onclick=()=>{const it=current(); if(it){ decisions.push({parcel:it.parcel, seed:it.seed, keep:true}); idx++; render(); }};
-document.getElementById('bSkip').onclick=()=>{ idx++; render(); };
+document.getElementById('bKeep').onclick=()=>{const it=current(); if(it){ decisions.push({parcel:it.parcel, seed:it.seed, keep:true}); idx++; saveStateSoon(); render(); }};
+document.getElementById('bSkip').onclick=()=>{ idx++; saveStateSoon(); render(); };
 document.getElementById('bAll').onclick=()=>{
   let n=0;
   while(current()){
@@ -181,7 +192,7 @@ document.getElementById('bAll').onclick=()=>{
     decisions.push({parcel:it.parcel, seed:it.seed, size:px.length, target:it.suggest});
     idx++; n++;
   }
-  render();
+  saveStateSoon(); render();
   toast(`已按建议处理 ${n} 条，记得点保存`);
 };
 document.getElementById('bSave').onclick=async ()=>{
@@ -192,7 +203,7 @@ document.getElementById('bSave').onclick=async ()=>{
     const j=await r.json();
     if(!r.ok||j.error) throw new Error(j.error||('HTTP '+r.status));
     toast(`已保存 ${j.applied} 像素（回读校验通过）`);
-    pendingEdits=[];
+    pendingEdits=[]; saveState();
   }catch(e){ toast('保存失败：'+e.message); }
 };
 addEventListener('resize',()=>{ cv.width=innerWidth-380; cv.height=innerHeight; draw(); });
@@ -211,6 +222,24 @@ async function boot(){
   items=(f.review||[]).slice();
   for(const p of (await meta.json()).parcels||[]) names.set(p.id,p.name||'');
   cv.width=innerWidth-380; cv.height=innerHeight;
+
+  // 恢复上次进度
+  const sig = (items.length||0) + ':' + (items[0] ? items[0].parcel+','+items[0].seed.join(',') : '');
+  stateSig = sig;
+  try{
+    const raw2 = localStorage.getItem('frag.review');
+    if(raw2){
+      const st = JSON.parse(raw2);
+      if(st.sig === sig){
+        idx = Math.min(st.idx||0, items.length);
+        decisions.length = 0; decisions.push(...(st.decisions||[]));
+        for(const [x,y,v] of (st.pendingEdits||[])) ids[y*W+x]=v;
+        pendingEdits = (st.pendingEdits||[]).slice();
+        toast(`已恢复进度：第 ${idx+1} 条（未保存改动 ${pendingEdits.length} 像素）`);
+      }
+    }
+  }catch(_){}
+
   render();
   if(!items.length) toast('没有待复核的碎块');
 }

@@ -128,6 +128,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--auto-max", type=int, default=200)
+    ap.add_argument("--rounds", type=int, default=1,
+                    help="最多跑几轮（默认 1 轮；多轮会一层层剥，容易啃地块）")
     ap.add_argument("--min-size", type=int, default=3,
                     help="导出复核时只收不少于这么多像素的细条（默认 3）")
     ap.add_argument("--export-review", action="store_true",
@@ -218,7 +220,7 @@ def main() -> int:
         shutil.copy2(BIN, BAK / f"parcel_id-{stamp}.png.bin")
         total = 0
         # 细条往往 2–3 px 厚：剥一层，再算一次，直到不再减少（最多 8 轮）
-        for rnd in range(8):
+        for rnd in range(max(1, args.rounds)):
             if not auto:
                 break
             for it in auto:

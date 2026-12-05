@@ -316,10 +316,10 @@ public sealed class MapData
         return (Load("water_id_8192.png.bin"), Load("lake_dist_8192.png.bin"));
     }
 
-    /// <summary>山地斜线掩码（R8）：EU4 风格粗斜线，只覆盖 mountain 地块。
-    /// 优先读 4096（显存 1/4，斜线是 42 世界 px 的大图案，半分辨率看不出）；没有就退回 8192。</summary>
-    public Texture2D? LoadTerrainHatchTexture()    {
-        foreach (var rel in new[] { "parcel_terrain_hatch_4096.png.bin", "parcel_terrain_hatch_8192.png.bin" })
+    /// <summary>山地掩码（R8，255=山地）。斜线由 HatchShader 按屏幕尺度现算，这张只存"哪些像素是山地"。
+    /// 优先 4096，再退 2048。</summary>
+    public Texture2D? LoadTerrainMaskTexture()    {
+        foreach (var rel in new[] { "parcel_terrain_mask_4096.png.bin", "parcel_terrain_mask_2048.png.bin" })
         {
             var path = "res://assets/map/" + rel;
             if (!Godot.FileAccess.FileExists(path)) continue;

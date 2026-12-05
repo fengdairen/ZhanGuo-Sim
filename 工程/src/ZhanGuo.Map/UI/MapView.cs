@@ -355,15 +355,27 @@ public partial class MapView : Control
         render_mode unshaded, blend_mul;
 
         // 山地斜线：**乘**到底下的颜色上，只把亮度压下去，不盖一层黑。
-        // （盖黑会发灰、发脏；乘法保留地块色相，只是变深。）
-        uniform sampler2D hatch_mask : filter_linear, repeat_disable;
-        uniform float strength = 0.11;
+        // 斜线不再烘进贴图（2026-12-05）：贴图只存"哪些像素是山地"，条纹按屏幕尺度现算，
+        // 这样 0.5× 和 2.6× 的条纹都是 40–110 屏幕 px，不会放大成一条条色带。
+        uniform sampler2D terrain_mask : filter_linear, repeat_disable;
+        uniform vec2 canvas_size = vec2(9101.0, 8509.0);
+        uniform float zoom = 1.0;
+        uniform float strength = 0.11;      // 压暗幅度（用户口径 11%）
+        uniform float period_px = 84.0;     // 屏幕 px，旧口径（1.3× 时 = 84 世界 px）
+        uniform float stripe_px = 42.0;     // 屏幕 px，条宽 = 周期一半
 
         void fragment() {
+            float m = texture(terrain_mask, UV).r;
+            if (m < 0.5) discard;
             float mod_a = COLOR.a;                       // sprite.modulate.a 控制淡入
-            float m = texture(hatch_mask, UV).r * mod_a;
-            if (m <= 0.004) discard;
-            COLOR = vec4(vec3(1.0 - strength * m), 1.0);
+            // 屏幕口径夹在 40–110 px：1.3× 以下完全保持旧观感，再往上不跟着放大
+            float period = clamp(period_px * zoom, 40.0, 110.0) / max(zoom, 0.02);
+            vec2 w = UV * canvas_size;
+            float s = mod(w.x + w.y, period);
+            float stripe = step(s / period, stripe_px / period_px);
+            float k = strength * stripe * mod_a;
+            if (k <= 0.001) discard;
+            COLOR = vec4(vec3(1.0 - k), 1.0);
         }
         """;
 
@@ -609,6 +621,7 @@ public partial class MapView : Control
     private readonly ShaderMaterial _fillMat;
     private Sprite2D? _mountains;
     private Sprite2D? _hatch;
+    private ShaderMaterial? _hatchMat;
     private bool _showHatch = true;
     private Sprite2D? _silk;
     private bool _showMountains = true;
@@ -813,17 +826,19 @@ public partial class MapView : Control
         var mountTexture = _data.LoadMountains();
         if (mountTexture != null)
         {
-            var hatchTex = _data.LoadTerrainHatchTexture();
+            var hatchTex = _data.LoadTerrainMaskTexture();
         if (hatchTex != null)
         {
-            var hatchMat = new ShaderMaterial { Shader = new Shader { Code = HatchShader } };
-            hatchMat.SetShaderParameter("hatch_mask", hatchTex);
+            _hatchMat = new ShaderMaterial { Shader = new Shader { Code = HatchShader } };
+            _hatchMat.SetShaderParameter("terrain_mask", hatchTex);
+            _hatchMat.SetShaderParameter("canvas_size", _data.Meta.Canvas);
+            _hatchMat.SetShaderParameter("zoom", 1.0f);
             _hatch = new Sprite2D
             {
                 Texture = MakeWhiteTexture(),
                 Centered = false,
                 TextureFilter = CanvasItem.TextureFilterEnum.Linear,
-                Material = hatchMat,
+                Material = _hatchMat,
                 Scale = _data.Meta.Canvas,
                 Visible = true,
             };
@@ -1154,10 +1169,11 @@ public partial class MapView : Control
 
         if (_hatch != null)
         {
-            // 远看不要斜线：0.45x 以下完全隐藏，0.45→0.8 淡入
-            var hatchVis = Gate(0.55f, 1.45f, _zoom);   // 长渐变：0.55 起淡入，1.45 才全亮
+            // 远看不要斜线：0.55 起淡入，1.45 才全亮
+            var hatchVis = Gate(0.55f, 1.45f, _zoom);
             _hatch.Visible = _showHatch && hatchVis > 0.005f;
             _hatch.Modulate = new Color(1, 1, 1, hatchVis);
+            _hatchMat?.SetShaderParameter("zoom", Mathf.Max(_zoom, 0.02f));
         }
 
         if (_mountains != null)

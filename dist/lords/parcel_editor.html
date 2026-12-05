@@ -108,6 +108,13 @@
     <span id="nameState">改动自动保存</span>
   </div>
 
+  <h4 style="margin-top:14px">定位（编号 / 地名）</h4>
+  <div class="row" style="margin-top:6px">
+    <input type="text" id="findInput" placeholder="p0924 / 临淄 / 泰山" style="flex:1">
+    <button id="bFind" style="flex:0 0 auto" title="回车定位；同名再按回车看下一个（Ctrl+F 跳到输入框）">定位</button>
+  </div>
+  <div id="findState" style="font-size:11.5px;color:#7a6547;margin-top:4px;line-height:1.6">回车跳过去；同名（如「山」）再按回车轮流看。</div>
+
   <h4 style="margin-top:14px">快选（数字键 1–9）</h4>
   <div id="quick"></div>
 
@@ -121,7 +128,7 @@
 <div id="status" class="panel">
   <span id="sPos">—</span> · <span id="sZoom">—</span> · <span id="sSave">未改</span>
 </div>
-<div id="hint" class="panel">铅笔 P · 毛笔 B · 油漆桶 G · 橡皮 E · [ ] 粗细 · 1–9 快选 · V 选择 · 0 全图</div>
+<div id="hint" class="panel">铅笔 P · 毛笔 B · 油漆桶 G · 橡皮 E · [ ] 粗细 · 1–9 快选 · V 选择 · F 格式刷 · Ctrl+F 定位 · 0 全图</div>
 <div id="toast"></div>
 
 <script>
@@ -129,6 +136,8 @@ const cv=document.getElementById('cv'), ctx=cv.getContext('2d',{alpha:false});
 let W=0,H=0, ids=null, water=null, names=new Map(), kinds=new Map(), terrains=new Map(), settlements=new Map(), LUT=new Uint32Array(4096);
 // 每号像素数：建图时数一遍，之后跟着编辑自增自减，不再每次点选全图扫 62.7M
 let counts=new Uint32Array(1531), maxId=0;
+// 定位用的质心缓存：id → [x,y]（栅格坐标）或 null。按需扫一次图，编辑到那块就作废。
+const centers=new Map();
 const fullName = id => (names.get(id)||'') + (kinds.get(id)||'');
 const view={scale:0.1,tx:0,ty:0};
 let tool='pencil', curId=1, selected=null, brushSize=8;
@@ -292,6 +301,68 @@ function bumpCount(old,v){
 }
 function countPixels(id){ return id<1531 ? (counts[id]|0) : 0; }
 
+// ── 定位：编号 / 地名 ──
+// 质心不预烘：第一次找某块时才扫一遍图（约 0.2 s），结果进 centers；
+// 那块被改过就作废，下次重新算。列表本身来自 names，不用扫图。
+function ensureCenters(want){
+  const miss=[];
+  for(const id of want) if(id>0 && !centers.has(id)) miss.push(id);
+  if(!miss.length) return;
+  const flag=new Uint8Array(1531);
+  for(const id of miss) if(id<1531) flag[id]=1;
+  const n=new Uint32Array(1531), ax=new Float64Array(1531), ay=new Float64Array(1531);
+  for(let y=0;y<H;y++){
+    const row=y*W;
+    for(let x=0;x<W;x++){
+      const v=ids[row+x];
+      if(v<1531 && flag[v]){ n[v]++; ax[v]+=x; ay[v]+=y; }
+    }
+  }
+  for(const id of miss){
+    centers.set(id, (id<1531 && n[id]) ? [ax[id]/n[id], ay[id]/n[id]] : null);
+  }
+}
+function findParcels(q){
+  const raw=q.trim();
+  if(!raw) return [];
+  const digits=raw.replace(/^[pP]/, '');
+  if(/^\d+$/.test(digits)){
+    const id=parseInt(digits,10);
+    return countPixels(id)>0 ? [id] : [];
+  }
+  const exact=[], prefix=[], part=[];
+  for(const [id,nm] of names){
+    if(countPixels(id)===0) continue;          // 名字行还在、像素已经清空的，跳过
+    const full=(nm||'')+(kinds.get(id)||'');
+    if(!full) continue;
+    if(full===raw) exact.push(id);
+    else if(full.startsWith(raw)) prefix.push(id);
+    else if(full.includes(raw)) part.push(id);
+  }
+  return exact.concat(prefix, part);
+}
+let findHits=[], findIdx=0, findQuery='';
+function doFind(){
+  const q=document.getElementById('findInput').value.trim();
+  if(!q){ toast('输入编号（p0924）或地名'); return; }
+  if(q!==findQuery){ findQuery=q; findHits=findParcels(q); findIdx=0; }
+  else if(findHits.length>1){ findIdx=(findIdx+1)%findHits.length; }
+  const st=document.getElementById('findState');
+  if(!findHits.length){ st.textContent=`没找到「${q}」`; toast(`没找到「${q}」`); return; }
+  ensureCenters(findHits);
+  const id=findHits[findIdx], c=centers.get(id);
+  const label='p'+String(id).padStart(4,'0')+(fullName(id)?' '+fullName(id):'（无名）');
+  if(!c){ st.textContent=`${label} 还没有像素`; toast(`${label} 还没有像素`); return; }
+  view.scale=Math.max(view.scale, 2);
+  view.tx=cv.width/2-c[0]*view.scale;
+  view.ty=cv.height/2-c[1]*view.scale;
+  selected=id; setCur(id); syncPanel(); draw();
+  st.textContent = findHits.length>1
+    ? `${findIdx+1}/${findHits.length} · ${label} · 再按回车看下一个`
+    : label;
+  if(findHits.length>1) toast(`「${q}」有 ${findHits.length} 个，再按回车看下一个`);
+}
+
 function stampSize(){ return tool==='pencil' ? 1 : brushSize; }
 
 // 在 (cx,cy) 盖一个圆形笔头（直径 size）
@@ -343,7 +414,8 @@ function setPixel(x,y,v){
   if(x<0||y<0||x>=W||y>=H) return;
   const i=y*W+x, old=ids[i];
   if(old===v) return;
-  ids[i]=v; bumpCount(old,v); edits.set(i,v); batch.push([x,y,old,v]); mirror(); scheduleSave();
+  ids[i]=v; bumpCount(old,v); if(centers.size){centers.delete(old);centers.delete(v);}
+  edits.set(i,v); batch.push([x,y,old,v]); mirror(); scheduleSave();
 }
 function scheduleSave(){clearTimeout(pending);pending=setTimeout(()=>save(false),1200);drawStatus();}
 // 未存盘像素的本地镜像：300 ms 内最多序列化一次。
@@ -387,7 +459,7 @@ async function undoLast(){
       body:JSON.stringify({edits:lastBatch})});
     const j=await r.json();
     if(!r.ok||j.error) throw new Error(j.error||'');
-    for(const [x,y,v] of lastBatch){const p=y*W+x; const old=ids[p]; if(old!==v){ids[p]=v; bumpCount(old,v);}}
+    for(const [x,y,v] of lastBatch){const p=y*W+x; const old=ids[p]; if(old!==v){ids[p]=v; bumpCount(old,v); centers.delete(old); centers.delete(v);}}
     toast('已撤销上一批（'+lastBatch.length+' 像素）'); lastBatch=null; draw();
   }catch(e){toast('撤销失败：'+e.message);}
 }
@@ -409,6 +481,7 @@ async function clearCurrent(){
     if(!r.ok||j.error) throw new Error(j.error||'');
     for(let i=0;i<ids.length;i++) if(ids[i]===curId) ids[i]=0;
     if(curId<1531) counts[curId]=0;
+    centers.delete(curId);
     edits.clear(); batch.length=0; clearMirror();
     const dp=j.dropped||{};
     toast(`已清空 ${j.cleared} 像素`+(dp.name||dp.owner?'，名字/归属行已一并删除':'')); draw();
@@ -581,6 +654,8 @@ cv.addEventListener('contextmenu',e=>e.preventDefault());
 
 addEventListener('keydown',e=>{
   if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT') return;
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){e.preventDefault();
+    const f=document.getElementById('findInput'); f.focus(); f.select(); return;}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();save(true);return;}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();undoLast();return;}
   if(e.key>='1'&&e.key<='9'){const id=quick[+e.key-1]; if(id) setCur(id); return;}
@@ -624,6 +699,11 @@ document.getElementById('bNew').onclick=newParcel;
 document.getElementById('bClear').onclick=clearCurrent;
 document.getElementById('bUndo').onclick=undoLast;
 document.getElementById('bFit').onclick=fitAll;
+document.getElementById('bFind').onclick=doFind;
+document.getElementById('findInput').addEventListener('keydown',e=>{
+  if(e.key!=='Enter') return;
+  e.preventDefault(); doFind();
+});
 document.getElementById('cbRiver').onchange=e=>toggleRiver(e.target.checked);
 document.getElementById('nameInput').addEventListener('input', scheduleNameSave);
 document.getElementById('kindSel').addEventListener('change', scheduleNameSave);

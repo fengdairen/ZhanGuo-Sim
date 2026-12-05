@@ -316,16 +316,21 @@ public sealed class MapData
         return (Load("water_id_8192.png.bin"), Load("lake_dist_8192.png.bin"));
     }
 
-    /// <summary>山地斜线掩码（R8）：EU4 风格粗斜线，只覆盖 mountain 地块。</summary>
+    /// <summary>山地斜线掩码（R8）：EU4 风格粗斜线，只覆盖 mountain 地块。
+    /// 优先读 4096（显存 1/4，斜线是 42 世界 px 的大图案，半分辨率看不出）；没有就退回 8192。</summary>
     public Texture2D? LoadTerrainHatchTexture()    {
-        var path = "res://assets/map/parcel_terrain_hatch_8192.png.bin";
-        if (!Godot.FileAccess.FileExists(path)) return null;
-        var image = DecodePng(path);
-        if (image == null) return null;
-        if (image.GetFormat() != Image.Format.R8) image.Convert(Image.Format.R8);
-        var texture = ImageTexture.CreateFromImage(image);
-        image.Dispose();
-        return texture;
+        foreach (var rel in new[] { "parcel_terrain_hatch_4096.png.bin", "parcel_terrain_hatch_8192.png.bin" })
+        {
+            var path = "res://assets/map/" + rel;
+            if (!Godot.FileAccess.FileExists(path)) continue;
+            var image = DecodePng(path);
+            if (image == null) continue;
+            if (image.GetFormat() != Image.Format.R8) image.Convert(Image.Format.R8);
+            var texture = ImageTexture.CreateFromImage(image);
+            image.Dispose();
+            return texture;
+        }
+        return null;
     }
 
     /// <summary>国界颜色（RGB）：两侧国色各半再压暗，4096 宽。</summary>
@@ -391,6 +396,15 @@ public sealed class MapData
         {
             GD.PushWarning($"山地纹理解码失败：{err}");
             return null;
+        }
+        // 4550×4254 RGBA 在 GPU 上是 77 MB，而它只是一层 0.26 透明度的软水彩。
+        // 收到 3072 宽（≈35 MB）；再小在 1.3× 会明显发糊。
+        // 注意不能用 Image.Compress：那东西只在编辑器构建可用，导出后会 Unavailable。
+        const int MaxW = 3072;
+        if (image.GetWidth() > MaxW)
+        {
+            var h = Mathf.RoundToInt(image.GetHeight() * (float)MaxW / image.GetWidth());
+            image.Resize(MaxW, h, Image.Interpolation.Bilinear);
         }
         var texture = ImageTexture.CreateFromImage(image);
         image.Dispose();
@@ -627,22 +641,27 @@ public sealed class MapData
     private (Texture2D? SeaMask, Texture2D? CoastDist)? _seaTexCache;
 
     /// <summary>海面与海岸线的像素纹理（bake_water_pixels.py）：sea_mask 填色、coast_dist 描边。
-    /// 矢量 sea_from_coast / coast_drawn 已于 2026-12-04 退役。两张图各 ~63 MB，只加载一次。</summary>
+    /// 优先读 4096（各 ~16 MB），没有就退回 8192（各 ~63 MB）。
+    /// 距离场按"16 texel 封顶"的平方根编码，分辨率变了要按 texel 尺寸解码（见 dist_texel）。</summary>
     public (Texture2D? SeaMask, Texture2D? CoastDist) LoadSeaTextures()
     {
         if (_seaTexCache is { } cached) return cached;
-        Texture2D? Load(string rel)
+        Texture2D? Load(string stem)
         {
-            var path = "res://assets/map/" + rel;
-            if (!Godot.FileAccess.FileExists(path)) return null;
-            var image = DecodePng(path);
-            if (image == null) return null;
-            if (image.GetFormat() != Image.Format.R8) image.Convert(Image.Format.R8);
-            var tex = ImageTexture.CreateFromImage(image);
-            image.Dispose();
-            return tex;
+            foreach (var rel in new[] { $"{stem}_4096.png.bin", $"{stem}_8192.png.bin" })
+            {
+                var path = "res://assets/map/" + rel;
+                if (!Godot.FileAccess.FileExists(path)) continue;
+                var image = DecodePng(path);
+                if (image == null) continue;
+                if (image.GetFormat() != Image.Format.R8) image.Convert(Image.Format.R8);
+                var tex = ImageTexture.CreateFromImage(image);
+                image.Dispose();
+                return tex;
+            }
+            return null;
         }
-        var result = (Load("sea_mask_8192.png.bin"), Load("coast_dist_8192.png.bin"));
+        var result = (Load("sea_mask"), Load("coast_dist"));
         _seaTexCache = result;
         return result;
     }

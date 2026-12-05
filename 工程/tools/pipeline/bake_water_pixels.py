@@ -1,23 +1,27 @@
 #!/usr/bin/env python3
-"""从像素烘出"海面 + 海岸线"，取代 sea_from_coast / coast_drawn 两份矢量。
+"""从像素烘出海面 + 海岸线，取代 sea_from_coast / coast_drawn 两份矢量。
 
 输入
     src/ZhanGuo.Map/assets/map/water_id_8192.png.bin
         214..216 = 海岸（海陆分界线，像素真相）
-    data/map/vector/sea_from_coast.json —— **只在这一步用一次**，把海面形状栅格化成像素掩码
-        （海岸像素不是闭合堤坝，洪水填充会漏成 100%，所以用矢量面一次性转换；
-         转换完这个文件就删掉，之后运行期只读 sea_mask_8192）
+    data/map/vector/sea_from_coast.json —— **只在缺 sea_mask 时用一次**；文件删了就走
+        "沿用上一次烘好的 sea_mask" 这条退路
+输出（同目录，默认 4096）
+    sea_mask_<w>.png.bin   R8  255 = 海面，0 = 陆地（4096 时是 0..255 的软边）
+    coast_dist_<w>.png.bin R8  到海岸线的距离（平方根编码，封顶 16 texel），海陆两侧都有
 
-输出（同目录）
-    sea_mask_8192.png.bin   R8  255 = 海面，0 = 陆地
-    coast_dist_8192.png.bin R8  到海岸线的距离（平方根编码，夹到 16 texel），海陆两侧都有
+为什么默认 4096：两张图在 GPU 上各占 63 MB（8192）／16 MB（4096）。
+海岸线宽度是 5.5 世界 px，距离场半分辨率看不出；海面是纯色填，更看不出。
+距离场解码要用 dist_texel（= canvas_w / 图宽），shader 里已经按纹理宽度算了。
 
 用法
     & "<python>" 工程/tools/pipeline/bake_water_pixels.py
+    & "<python>" 工程/tools/pipeline/bake_water_pixels.py --width 8192
 """
 
 from __future__ import annotations
 
+import argparse
 import time
 from pathlib import Path
 
@@ -29,6 +33,7 @@ ASSETS = REPO / "工程/src/ZhanGuo.Map/assets/map"
 COAST_LO, COAST_HI = 214, 216
 MAX_D = 16.0
 SQRT2 = 1.41421356
+DEFAULT_WIDTH = 4096
 
 
 def shift(a, dy, dx, fill):
@@ -57,24 +62,30 @@ def chamfer(seed, steps, clip):
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--width", type=int, default=DEFAULT_WIDTH,
+                    help="输出宽度（默认 4096；8192 是旧口径）")
+    args = ap.parse_args()
     t0 = time.time()
     arr = np.asarray(Image.open(ASSETS / "water_id_8192.png.bin"), dtype=np.uint16)
     h, w = arr.shape
     coast = (arr >= COAST_LO) & (arr <= COAST_HI)
     print(f"water {w}x{h}  海岸像素 {int(coast.sum())}")
 
+    meta_path = ASSETS / "parcel_meta.txt"
+    canvas = (9101.0, 8509.0)
+    if meta_path.exists():
+        import json
+        try:
+            m = json.loads(meta_path.read_text(encoding="utf-8"))
+            canvas = (float(m["canvas"][0]), float(m["canvas"][1]))
+        except Exception:
+            pass
+
     # ---- 海面：把 sea_from_coast 的多边形一次性栅格化成像素掩码（转换而非依赖） ----
     sea_src = REPO / "data/map/vector/sea_from_coast.json"
     if sea_src.exists():
         import json
-        canvas = (9101.0, 8509.0)
-        meta_path = ASSETS / "parcel_meta.txt"
-        if meta_path.exists():
-            try:
-                m = json.loads(meta_path.read_text(encoding="utf-8"))
-                canvas = (float(m["canvas"][0]), float(m["canvas"][1]))
-            except Exception:
-                pass
         sx, sy = w / canvas[0], h / canvas[1]
         rings = json.loads(sea_src.read_text(encoding="utf-8"))
         if isinstance(rings, dict):
@@ -101,7 +112,7 @@ def main() -> int:
         sea = np.asarray(Image.open(ASSETS / "sea_mask_8192.png.bin")) > 127
         print(f"海面（沿用旧掩码）{int(sea.sum()):,} px")
 
-    # ---- 海岸距离场：只在海岸包围盒里算 ----
+    # ---- 海岸距离场：只在海岸包围盒里算（8192 口径）----
     ys, xs = np.nonzero(coast)
     pad = int(MAX_D) + 2
     y0, y1 = max(ys.min() - pad, 0), min(ys.max() + pad + 1, h)
@@ -114,10 +125,28 @@ def main() -> int:
     full = np.full((h, w), 255, dtype=np.uint8)
     full[y0:y1, x0:x1] = enc
 
-    mask = np.where(sea, np.uint8(255), np.uint8(0))
-    Image.fromarray(mask, mode="L").save(ASSETS / "sea_mask_8192.png.bin", format="PNG", optimize=True)
-    Image.fromarray(full, mode="L").save(ASSETS / "coast_dist_8192.png.bin", format="PNG", optimize=True)
-    for n in ("sea_mask_8192.png.bin", "coast_dist_8192.png.bin"):
+    out_w = args.width
+    out_h = round(h * out_w / w)
+    if (out_w, out_h) != (w, h):
+        # 先解成世界像素，再按目标尺寸重采样，最后用新 texel 尺寸重新编码。
+        # 直接缩编码值会把"16 texel 封顶"的尺度弄错（距离会翻倍）。
+        texel_src = canvas[0] / w
+        d_world = (MAX_D * texel_src) * (full.astype(np.float32) / 255.0) ** 2
+        d_world = np.asarray(Image.fromarray(d_world, mode="F").resize((out_w, out_h), Image.BILINEAR))
+        texel_dst = canvas[0] / out_w
+        max_dst = MAX_D * texel_dst
+        enc_dst = np.rint(255.0 * np.sqrt(np.minimum(d_world, max_dst) / max_dst)).astype(np.uint8)
+
+        mask_src = np.where(sea, np.uint8(255), np.uint8(0))
+        mask_dst = np.asarray(Image.fromarray(mask_src, mode="L").resize((out_w, out_h), Image.BILINEAR))
+        print(f"降采样 {w}x{h} → {out_w}x{out_h}（距离场按世界像素重编码）")
+        w, h, full, mask = out_w, out_h, enc_dst, mask_dst
+    else:
+        mask = np.where(sea, np.uint8(255), np.uint8(0))
+
+    Image.fromarray(mask, mode="L").save(ASSETS / f"sea_mask_{w}.png.bin", format="PNG", optimize=True)
+    Image.fromarray(full, mode="L").save(ASSETS / f"coast_dist_{w}.png.bin", format="PNG", optimize=True)
+    for n in (f"sea_mask_{w}.png.bin", f"coast_dist_{w}.png.bin"):
         print(f"→ assets/map/{n}  {(ASSETS / n).stat().st_size/1048576:.2f} MB")
     print(f"{time.time()-t0:.1f}s")
     return 0

@@ -74,22 +74,25 @@ public partial class MapSeaLayer : Node2D
 
         uniform sampler2D sea_mask : filter_linear, repeat_disable;
         uniform sampler2D coast_dist : filter_linear, repeat_disable;
-        uniform float texel_world = 1.111;
+        uniform float texel_world = 1.111;    // 地块号 texel（用于 AA 宽度）
+        uniform float dist_texel = 1.111;     // coast_dist 的 texel（4096 图就是 2.22）
         uniform float zoom = 1.0;
         uniform vec3 sea_color = vec3(0.722, 0.776, 0.800);   // #b8c6cc
         uniform vec3 edge_color = vec3(0.549, 0.627, 0.667);  // #8ca0aa
-        uniform float edge_px = 1.2;
 
         void fragment() {
             float m = texture(sea_mask, UV).r;
-            if (m < 0.08) discard;
+            if (m < 0.02) discard;
             float e = texture(coast_dist, UV).r;
-            float d = e * e * 16.0 * texel_world;              // 世界 px，到海岸线
-            float aa = max(0.6 / zoom, texel_world * 0.7);
-            float body = smoothstep(0.12, 0.55, m);
-            float halfw = max(edge_px * 0.5, 0.55 / zoom);
-            float edge = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
-            COLOR = vec4(mix(sea_color, edge_color, edge), body);
+            float d = e * e * 16.0 * dist_texel;              // 世界 px，到海岸线
+            float aa = max(0.65 / zoom, texel_world * 0.7);
+            // 用距离场定海陆边：比 "掩码 smoothstep" 更直，4096 的岸也不会抖
+            float sd = (m > 0.5) ? d : -d;                     // 正 = 海
+            float body = smoothstep(-aa, aa, sd);
+            // 近岸浅水带（P 社那种由浅到深）；0.1× 只有 1 px，推近才看得出来
+            float shallow = 1.0 - smoothstep(0.0, 18.0, d);
+            vec3 col = mix(sea_color, edge_color, shallow * 0.45);
+            COLOR = vec4(col, body);
         }
         """;
 
@@ -105,6 +108,7 @@ public partial class MapSeaLayer : Node2D
         _mat.SetShaderParameter("sea_mask", mask);
         _mat.SetShaderParameter("coast_dist", dist);
         _mat.SetShaderParameter("texel_world", Data.Meta.TexelWorld);
+        _mat.SetShaderParameter("dist_texel", Data.Meta.Canvas.X / dist.GetWidth());
         _mat.SetShaderParameter("zoom", 1.0f);
         _sprite = new Sprite2D
         {
@@ -142,13 +146,14 @@ public partial class MapCoastLayer : Node2D
 
         uniform sampler2D coast_dist : filter_linear, repeat_disable;
         uniform float texel_world = 1.111;
+        uniform float dist_texel = 1.111;
         uniform float zoom = 1.0;
         uniform vec3 color = vec3(0.251, 0.376, 0.435);   // #40606f
         uniform float width_px = 5.5;
 
         void fragment() {
             float e = texture(coast_dist, UV).r;
-            float d = e * e * 16.0 * texel_world;
+            float d = e * e * 16.0 * dist_texel;
             float halfw = max(width_px * 0.5, 0.55 / zoom);
             float aa = max(0.7 / zoom, texel_world * 0.7);
             float a = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
@@ -164,6 +169,7 @@ public partial class MapCoastLayer : Node2D
         _mat = new ShaderMaterial { Shader = new Shader { Code = Shader } };
         _mat.SetShaderParameter("coast_dist", dist);
         _mat.SetShaderParameter("texel_world", Data.Meta.TexelWorld);
+        _mat.SetShaderParameter("dist_texel", Data.Meta.Canvas.X / dist.GetWidth());
         _mat.SetShaderParameter("zoom", 1.0f);
         AddChild(new Sprite2D
         {

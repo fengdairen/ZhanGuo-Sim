@@ -9,7 +9,7 @@ namespace ZhanGuo.Map.UI;
 /// </summary>
 public partial class MapView : Control
 {
-    private const float MaxZoom = 1.3f;
+    private const float MaxZoom = 2.6f;
     private const int TopBar = 64;
     private const int RightPanel = 320;
 
@@ -340,8 +340,7 @@ public partial class MapView : Control
             if (d >= band) discard;
 
             float t01 = clamp(d / band, 0.0, 1.0);
-            // 外沿按约 1 屏幕像素做柔化：像素边界本身是 1 texel 阶梯，
-            // 不柔化的话带子外缘会跟着台阶走成锯齿。
+            // 外沿柔化按屏幕像素给（d/band 本身也是屏幕口径）：世界口径的宽羽化会把整条带子吃掉。
             float aa = 0.85 / max(zoom, 0.02);
             float a = strength * smoothstep(0.0, aa, d) * pow(1.0 - t01, 1.5);
             if (a <= 0.004) discard;

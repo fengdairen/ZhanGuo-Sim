@@ -267,7 +267,30 @@ def main() -> int:
             if pa > 0 and pb > 0 and pa != pb:
                 add("river", (x, y + 1), (x + 1, y + 1))
 
-    print("edges: " + "  ".join(f"{k}={len(v)}" for k, v in edges.items()) + f"  {time.time()-t0:.1f}s")
+    # 校验：两侧地块号都 > 0 且不同的相邻边，必须全部落进某一类；
+    # 落不进 = 色带/线会在那一侧断掉（2026-12-05 以河为界那次就是这样）。
+    added = set()
+    for k in ("land", "coast", "lake", "river"):
+        for a, b in edges[k]:
+            added.add((a, b) if a <= b else (b, a))
+    touch = (klass >= 0)
+    pv = (ids[:, :-1] > 0) & (ids[:, 1:] > 0) & (ids[:, :-1] != ids[:, 1:]) & (touch[:, :-1] | touch[:, 1:])
+    ph = (ids[:-1, :] > 0) & (ids[1:, :] > 0) & (ids[:-1, :] != ids[1:, :]) & (touch[:-1, :] | touch[1:, :])
+    uncovered = 0
+    ys, xs = np.nonzero(pv)
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        e = ((x + 1, y), (x + 1, y + 1))
+        if (e if e[0] <= e[1] else (e[1], e[0])) not in added:
+            uncovered += 1
+    ys, xs = np.nonzero(ph)
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        e = ((x, y + 1), (x + 1, y + 1))
+        if (e if e[0] <= e[1] else (e[1], e[0])) not in added:
+            uncovered += 1
+    print("edges: " + "  ".join(f"{k}={len(v)}" for k, v in edges.items()))
+    print(f"boundary gate: uncovered={uncovered}  {time.time()-t0:.1f}s")
+    if uncovered > 0:
+        print("!! 有边界边没归进任何一类，色带/线会在那里断掉")
 
     scale = CANVAS_W / w
     out = {"canvas": [CANVAS_W, CANVAS_H], "width": w, "sets": {}}

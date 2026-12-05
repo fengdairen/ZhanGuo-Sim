@@ -75,6 +75,61 @@ def save_parcel_name(pid: int, **patch) -> None:
         for k in sorted(rows):
             wr.writerow({f: rows[k].get(f, "") for f in PARCEL_NAMES_FIELDS})
     tmp.replace(PARCEL_NAMES)
+
+
+def drop_parcel_rows(pid: int) -> dict:
+    """地块被清空后，同步删掉它的名字行与归属行（各留时间戳备份）。
+
+    不删会留下"幽灵行"：图里已经没有这块地，归属表却还记着它的国/势力。
+    后果一：控制台把"已归属"数多算（2026-12-05 清掉过 25 条）。
+    后果二：以后新建出同一个号，会静默继承旧名字和旧归属。
+    湖泊（1500–1530）的名字在 water_meta.csv，不走这张表。
+    """
+    dropped = {"name": False, "owner": False}
+    if pid >= 1500:
+        return dropped
+    import csv as _csv
+
+    rows = load_parcel_names()
+    if pid in rows:
+        bak = ROOT / "data/map/_backup_names"
+        bak.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        (bak / f"parcel_names-{stamp}.csv").write_bytes(PARCEL_NAMES.read_bytes())
+        rows.pop(pid)
+        tmp = PARCEL_NAMES.with_suffix(".csv.tmp")
+        with tmp.open("w", encoding="utf-8", newline="") as fh:
+            wr = _csv.DictWriter(fh, fieldnames=PARCEL_NAMES_FIELDS)
+            wr.writeheader()
+            for k in sorted(rows):
+                wr.writerow({f: rows[k].get(f, "") for f in PARCEL_NAMES_FIELDS})
+        tmp.replace(PARCEL_NAMES)
+        dropped["name"] = True
+
+    if PARCEL_OWNERS.exists():
+        text = PARCEL_OWNERS.read_text(encoding="utf-8-sig")
+        # 这个文件的历史行尾是 <CR><CR><LF>（write_text 把 "\r\n" 又翻译了一次），
+        # 所以用 splitlines 收掉所有换行变体，再统一写成 <CR><LF>。
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        head, body = (lines[0], lines[1:]) if lines else ("parcel_id,nation,faction", [])
+
+        def _pid_of(line: str) -> int:
+            # 表里的 key 是零填充的 p0001，必须按数字比，不能按字符串比
+            try:
+                return int(str(line.split(",", 1)[0]).strip().lstrip("pP"))
+            except ValueError:
+                return -1
+
+        keep = [ln for ln in body if _pid_of(ln) != pid]
+        if len(keep) != len(body):
+            PARCEL_BACKUP.mkdir(parents=True, exist_ok=True)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            dst = PARCEL_BACKUP / f"parcel_owners-{stamp}.csv"
+            if not dst.exists():
+                dst.write_text(text, encoding="utf-8")
+            atomic_write(PARCEL_OWNERS, "\r\n".join([head] + keep) + "\r\n")
+            dropped["owner"] = True
+    return dropped
 PARCEL_BACKUP = ROOT / "data" / "map" / "_editor" / "_backup"
 ASSETS_MAP = ROOT / "工程" / "src" / "ZhanGuo.Map" / "assets" / "map"
 BORDERS_JSON = ROOT / "data" / "map" / "borders.json"
@@ -214,8 +269,10 @@ _last_backup = [0.0]
 
 
 def atomic_write(path: Path, text: str):
+    # 按字节写：以前 write_text 会把调用方拼好的 "\r\n" 再翻译一次，
+    # 写成 <CR><CR><LF>（parcel_owners.csv 就是这样被写成两倍行距的）。
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
+    tmp.write_bytes(text.encode("utf-8"))
     os.replace(tmp, path)
 
 
@@ -795,6 +852,7 @@ class Handler(SimpleHTTPRequestHandler):
                 ids = arr[:, :, 0].astype(np.uint16) | (arr[:, :, 1].astype(np.uint16) << 8)
                 hit = ids == vid
                 count = int(hit.sum())
+                drops = {"name": False, "owner": False}
                 if count:
                     ids[hit] = 0
                     PARCEL_BAK.mkdir(parents=True, exist_ok=True)
@@ -808,7 +866,10 @@ class Handler(SimpleHTTPRequestHandler):
                     with open(PARCEL_ID, "r+b") as fh:
                         fh.seek(0); fh.write(buf.getvalue()); fh.truncate()
                         fh.flush(); os.fsync(fh.fileno())
-                return self._json({"ok": True, "cleared": count})
+                    # 地块没了，名字/归属行也删掉：否则以后同一个号被重用时
+                    # 会静默继承旧名字和旧归属，归属表里也会攒下幽灵行
+                    drops = drop_parcel_rows(vid)
+                return self._json({"ok": True, "cleared": count, "dropped": drops})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
         if self.path.startswith("/api/water/save"):

@@ -56,9 +56,8 @@
 
 <script>
 const cv=document.getElementById('cv'), ctx=cv.getContext('2d',{alpha:false});
-const W_CANVAS=9101, H_CANVAS=8509;
 let W=0,H=0, ids=null, parcels=new Map(), owners={}, nations=[], factions=[];
-let sel='', selFaction='', factionMode=false;
+let sel='', selFaction='', factionMode=false, ownedN=0, landN=0;
 const view={scale:0.1,tx:0,ty:0};
 let hoverId=0, drag=null, dirty=false, saveTimer=null, saving=false;
 let fillLUT=new Map();
@@ -79,10 +78,13 @@ function hexToU32(c){const [r,g,b]=hex2rgb(c);return (255<<24)|(b<<16)|(g<<8)|r;
 
 function buildLUT(){
   fillLUT=new Map();
+  ownedN=0; landN=0;             // 只数"图上真有的地块"，幽灵行不算
   for(const [id,p] of parcels){
     if(p.lake){ fillLUT.set(id, hexToU32('#a9d3e6')); continue; }
+    landN++;
     const o=owners[p.key];
     if(!o||!o.n){ fillLUT.set(id, hexToU32('#e9dfc9')); continue; }
+    ownedN++;
     const f=o.f?factionById(o.f):null;
     fillLUT.set(id, hexToU32(f?factionColor(f):nationColor(o.n)));
   }
@@ -90,8 +92,10 @@ function buildLUT(){
 
 function resize(){cv.width=innerWidth;cv.height=innerHeight;draw();}
 function fitAll(){
-  view.scale=Math.min(cv.width/W_CANVAS, cv.height/H_CANVAS)*0.96;
-  view.tx=(cv.width-W_CANVAS*view.scale)/2; view.ty=(cv.height-H_CANVAS*view.scale)/2;
+  if(!W||!H) return;
+  // 按栅格尺寸装（9101×8509 是城邑画布坐标，不是这张图）
+  view.scale=Math.min(cv.width/W, cv.height/H)*0.96;
+  view.tx=(cv.width-W*view.scale)/2; view.ty=(cv.height-H*view.scale)/2;
   draw();
 }
 function s2w(sx,sy){return [(sx-view.tx)/view.scale,(sy-view.ty)/view.scale];}
@@ -164,7 +168,7 @@ function drawStatus(){
   document.getElementById('mode').textContent = factionMode
     ? ('势力层：'+((factionById(selFaction)||{}).ltag||'')+'（'+(nat?nat.tag:'')+'）')
     : ('国家层：'+(nat?nat.tag:'未选'));
-  let st=`地块 ${parcels.size} · 已归属 ${Object.keys(owners).length}`;
+  let st=`地块 ${landN} · 已归属 ${ownedN}`;
   if(undoStack.length) st+=` · 可撤销 ${undoStack.length} 笔`;
   if(dirty&&!saving) st+=' · 未保存';
   if(saving) st+=' · 保存中';
@@ -353,10 +357,19 @@ async function boot(){
   if(meta.error) throw new Error(meta.error);
   for(const p of meta.parcels) parcels.set(p.id,p);
   owners=(await own.json()).owners||{};
+  // 归属表里可能有"图里已经没有这块地"的幽灵行（地块删了、行没删）。
+  // 不滤掉的话：状态栏多算、保存时还会原样写回去。图读坏了（parcels 太少）就不动。
+  let ghosts=0;
+  if(parcels.size>=800){
+    for(const k of Object.keys(owners)){
+      const id=parseInt(String(k).replace(/^p/i,''),10);
+      if(!Number.isFinite(id)||!parcels.has(id)){ delete owners[k]; ghosts++; }
+    }
+  }
   const nl=await list.json();
   nations=nl.nations||[]; factions=nl.factions||[];
   buildLUT(); resize(); fitAll(); renderLists();
-  toast(`已载入 ${parcels.size} 个地块（含 ${meta.lake_count} 湖）`);
+  toast(`已载入 ${parcels.size} 个地块（含 ${meta.lake_count} 湖）`+(ghosts?`，忽略 ${ghosts} 条失效归属`:''));
 }
 boot().catch(e=>{
   toast('载入失败：'+e.message);

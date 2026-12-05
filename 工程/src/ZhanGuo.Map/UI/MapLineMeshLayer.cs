@@ -47,14 +47,39 @@ public partial class MapLineMeshLayer : Node2D
     public float WidthPx { get; private set; } = 3f;
     public float Zoom { get; private set; } = 1f;
 
-    public void Build(MapData.LineSet set, Color ink, float widthPx)
+    /// <summary>只保留至少有两条本层链共用的三叉点（避免给邻层的交点补盘）。</summary>
+    public static Vector2[] JunctionsFor(IReadOnlyList<Vector2[]> chains, Vector2[] all)
+    {
+        if (all.Length == 0) return all;
+        var count = new Dictionary<long, int>();
+        void Bump(Vector2 p)
+        {
+            var k = (long)Mathf.Round(p.X * 100f) * 100000L + (long)Mathf.Round(p.Y * 100f);
+            count[k] = count.GetValueOrDefault(k) + 1;
+        }
+        foreach (var ch in chains)
+        {
+            if (ch.Length < 2) continue;
+            Bump(ch[0]);
+            Bump(ch[^1]);
+        }
+        var list = new List<Vector2>();
+        foreach (var j in all)
+        {
+            var k = (long)Mathf.Round(j.X * 100f) * 100000L + (long)Mathf.Round(j.Y * 100f);
+            if (count.GetValueOrDefault(k) >= 2) list.Add(j);
+        }
+        return list.ToArray();
+    }
+
+    public void Build(IReadOnlyList<Vector2[]> chains, IReadOnlyList<Vector2> junctions, Color ink, float widthPx)
     {
         var verts = new List<Vector3>();
         var uvs = new List<Vector2>();
         var cols = new List<Color>();
         var idx = new List<int>();
 
-        foreach (var chain in set.Chains)
+        foreach (var chain in chains)
         {
             var n = chain.Length;
             if (n < 2) continue;
@@ -90,7 +115,7 @@ public partial class MapLineMeshLayer : Node2D
 
         // 三叉点补圆盘：所有顶点都在中心，UV2 是径向，扩宽后自然成一个圆
         const int Fan = 10;
-        foreach (var j in set.Junctions)
+        foreach (var j in junctions)
         {
             var c = verts.Count;
             verts.Add(new Vector3(j.X, j.Y, 0)); uvs.Add(new Vector2(0.5f, 0)); cols.Add(Enc(Vector2.Zero));

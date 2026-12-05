@@ -129,7 +129,8 @@ public partial class MapView : Control
             float hl = 0.0;
             if (hl_level == 1 && selected_nation > 0 && n0 == selected_nation) hl = 0.30;
             if (hl_level == 2 && selected_faction > 0 && fpc == selected_faction) hl = 0.52;
-            if (hl_level == 3 && selected_parcel > 0 && pc == selected_parcel) hl = 0.85;
+            // 地块级提亮在贴边处淡出：不然像素台阶会顶出色带（色带现在是平滑折线）
+            if (hl_level == 3 && selected_parcel > 0 && pc == selected_parcel) hl = 0.85 * smoothstep(0.0, 3.5, d);
 
             rgb = mix(rgb, vec3(0.22, 0.16, 0.11),
                       inner * shade_strength * (1.0 - flat_fill) * (1.0 - hl));
@@ -665,6 +666,9 @@ public partial class MapView : Control
     private Texture2D? _waterIdTex;
     /// <summary>三级选中高亮层（画在河流之上）。</summary>
     private Sprite2D _hlOutline = null!;
+    private MapHighlightLayer? _hlBand;
+    private Color _hlColor = Palette.Accent;
+    private float _hlBandPx = 9f;
     private ShaderMaterial _hlMat = null!;
     /// <summary>地方势力虚线边界层（画在河流之上、选中轮廓之下）。</summary>
     private Sprite2D _factionLayer = null!;
@@ -905,7 +909,7 @@ public partial class MapView : Control
         {
             _lakeLines = new MapLineMeshLayer { Visible = false };
             _world.AddChild(_lakeLines);
-            _lakeLines.Build(lakeSet, new Color(0.243f, 0.486f, 0.651f, 1f), 3.0f);
+            _lakeLines.Build(lakeSet.Chains, lakeSet.Junctions, new Color(0.243f, 0.486f, 0.651f, 1f), 3.0f);
         }
 
         // 河流图层在"边界之后"才挂（见下面 _borders 插入点）：边界照常画满，河流盖在上面。
@@ -997,17 +1001,25 @@ public partial class MapView : Control
         _vectors.MoveChild(_borders, 0);
 
         // 线网络层（国界 + 地块细线）：一条链一条三角带，shader 按屏幕 px 扩宽
-        if (_data.LineSets.TryGetValue("national", out var natSet) && natSet.Chains.Length > 0)
+        // 国界 / 地块线都从同一套带 tag 的 land 链里筛（这样选中色带和线严格共几何）
+        var natChains = new List<Vector2[]>();
+        var intChains = new List<Vector2[]>();
+        foreach (var c in _data.LandChains)
+            (c.NatA != c.NatB ? natChains : intChains).Add(c.Points);
+
+        if (natChains.Count > 0)
         {
             _nationalLines = new MapLineMeshLayer { Visible = false };
             _vectors.AddChild(_nationalLines);
-            _nationalLines.Build(natSet, new Color(0.20f, 0.15f, 0.10f, 1f), 3.5f);
+            _nationalLines.Build(natChains, MapLineMeshLayer.JunctionsFor(natChains, _data.LandJunctions),
+                new Color(0.20f, 0.15f, 0.10f, 1f), 3.5f);
         }
-        if (_data.LineSets.TryGetValue("internal", out var intSet) && intSet.Chains.Length > 0)
+        if (intChains.Count > 0)
         {
             _internalLines = new MapLineMeshLayer { Visible = false };
             _vectors.AddChild(_internalLines);
-            _internalLines.Build(intSet, new Color(0.20f, 0.15f, 0.10f, _internalAlpha), 1.0f);
+            _internalLines.Build(intChains, MapLineMeshLayer.JunctionsFor(intChains, _data.LandJunctions),
+                new Color(0.20f, 0.15f, 0.10f, _internalAlpha), 1.0f);
         }
 
         // 河流必须在边界**之后**挂：边界是完整的一层（河沿线也不许挖洞），
@@ -1062,6 +1074,13 @@ public partial class MapView : Control
         };
         _world.AddChild(_hlOutline);
 
+        // 选中色带（折线网格版）：和线网络共用几何，放大不出台阶
+        if (_data.LandChains.Count > 0)
+        {
+            _hlBand = new MapHighlightLayer();
+            _world.AddChild(_hlBand);
+        }
+
         // 海岸线：像素驱动（coast_dist），压在国界之上
         _coastLayer = new MapCoastLayer { Data = _data };
         _world.AddChild(_coastLayer);
@@ -1071,7 +1090,7 @@ public partial class MapView : Control
         {
             _coastLines = new MapLineMeshLayer { Visible = false };
             _world.AddChild(_coastLines);
-            _coastLines.Build(coastSet, new Color(0.251f, 0.376f, 0.435f, 1f), 4.5f);
+            _coastLines.Build(coastSet.Chains, coastSet.Junctions, new Color(0.251f, 0.376f, 0.435f, 1f), 4.5f);
         }
 
 
@@ -1317,6 +1336,7 @@ public partial class MapView : Control
             _hatchMat?.SetShaderParameter("zoom", Mathf.Max(_zoom, 0.02f));
         }
         _surfMat?.SetShaderParameter("zoom", _zoom);
+        _hlBand?.SetStyle(_zoom, _hlColor, _hlBandPx);
 
         if (_mountains != null)
         {
@@ -1814,9 +1834,21 @@ public partial class MapView : Control
         _hlMat.SetShaderParameter("hl_id", id);
         // 色带用实体自己的颜色：国色 / 势力色 / 地块所属势力的色（无势力则国色，无主则墨色）
         var hl = HighlightColor(mode);
+        var bandPx = mode switch { 1 => 12f, 2 => 10f, _ => 9f };
+        _hlColor = hl;
+        _hlBandPx = bandPx;
         _hlMat.SetShaderParameter("color", new Vector3(hl.R, hl.G, hl.B));
-        _hlMat.SetShaderParameter("band_px", mode switch { 1 => 12f, 2 => 10f, _ => 9f });
-        _hlOutline.Visible = mode > 0;
+        _hlMat.SetShaderParameter("band_px", bandPx);
+        // 有折线网格就用网格画带子（平滑），否则退回 shader 的等值线
+        if (_hlBand != null)
+        {
+            _hlOutline.Visible = false;
+            _hlBand.Build(_data, mode, id, hl, bandPx, _zoom);
+        }
+        else
+        {
+            _hlOutline.Visible = mode > 0;
+        }
         // 高亮区内部不画地块细线 / 势力虚线：整片看起来是一块
         _borderMat.SetShaderParameter("hl_mode", mode);
         _borderMat.SetShaderParameter("hl_id", id);

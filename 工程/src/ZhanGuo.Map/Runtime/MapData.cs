@@ -195,6 +195,13 @@ public sealed class MapData
     public sealed record LineSet(Vector2[][] Chains, Vector2[] Junctions);
     public Dictionary<string, LineSet> LineSets { get; } = new();
 
+    /// <summary>带两侧归属的地块边界链：给选中色带用（也是国界/地块线的共同几何）。</summary>
+    public sealed record LandChain(Vector2[] Points, int PidA, int NatA, int FacA, int PidB, int NatB, int FacB);
+    public List<LandChain> LandChains { get; } = new();
+    /// <summary>选中色带用：陆界 + 海岸 + 湖岸（都带两侧 tag）。</summary>
+    public List<LandChain> BandChains { get; } = new();
+    public Vector2[] LandJunctions { get; private set; } = System.Array.Empty<Vector2>();
+
     /// <summary>河流：从 water_id 的像素链抽出的平滑折线（bake_river_paths.py）。
     /// 画成带状网格，不再走距离场 —— 距离场只能表达"离骨架多远"，骨架的像素台阶会变成折角。</summary>
     public List<RiverPath> RiverPaths { get; } = new();
@@ -246,9 +253,17 @@ public sealed class MapData
                     foreach (var chain in ch.EnumerateArray())
                     {
                         var pts = new List<Vector2>();
-                        foreach (var p in chain.EnumerateArray())
+                        foreach (var p in chain.GetProperty("p").EnumerateArray())
                             pts.Add(new Vector2(p[0].GetSingle(), p[1].GetSingle()));
-                        if (pts.Count >= 2) chains.Add(pts.ToArray());
+                        if (pts.Count < 2) continue;
+                        var a = chain.GetProperty("a");
+                        var b = chain.GetProperty("b");
+                        var lc = new LandChain(pts.ToArray(),
+                            a[0].GetInt32(), a[1].GetInt32(), a[2].GetInt32(),
+                            b[0].GetInt32(), b[1].GetInt32(), b[2].GetInt32());
+                        chains.Add(lc.Points);
+                        if (prop.Name == "land") LandChains.Add(lc);
+                        else BandChains.Add(lc);
                     }
                 }
                 if (prop.Value.TryGetProperty("junctions", out var jn))
@@ -258,6 +273,7 @@ public sealed class MapData
                 }
                 LineSets[prop.Name] = new LineSet(chains.ToArray(), junctions.ToArray());
             }
+            BandChains.AddRange(LandChains);
         }
         catch (Exception ex)
         {

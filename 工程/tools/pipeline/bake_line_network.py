@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""线网络：从像素提"国界 / 地块细线 / 海岸 / 湖岸"折线，三叉点当端点固定 → line_network.json
+"""线网络：从像素提"陆界 / 海岸 / 湖岸"折线 + 两侧归属标签 → line_network.json
 
-为什么重做（2026-12-05 下午）：
-- 每条国界环各自平滑，三叉点处三条弧各自往里缩，中间会留一个小三角洞；
-- 现在改成**全局边网络**：把所有边界边按顶点连成链，遇到度 != 2 的顶点（三叉点）就断开，
-  链的两端固定在三叉点上。这样同一个三叉点被所有相邻链共用，不会裂开。
+为什么这么做（2026-12-05）：
+- 线上的台阶：线取的是距离场等值线，放大后必然沿像素阶梯走；改成折线 + 平滑。
+- 三叉点裂口：每条环各自平滑、在三叉点各自内缩，会留小三角洞；改成全局边网络，
+  在度 >= 3 的顶点断开、链端钉死。
+- 选中色带：色带也要贴着同一条折线画；每段边带上两侧的 (pid, nat, fac)，
+  C# 端按"哪一侧是当前实体"决定带子往哪边铺。
 
-分类（同一遍扫描，边只算一次）：
-    海 ↔ 陆      → coast
-    湖 ↔ 陆      → lake
-    陆 ↔ 陆，国不同 → national
-    陆 ↔ 陆，国同、地块不同 → internal
-
-平滑：Chaikin 2 次（开链，端点固定）→ 沿弧长滑动平均（端点固定）→ 简化。
-渲染：C# 端把每条链铺成三角带，shader 按屏幕 px 沿法向扩宽；三叉点再补一个小圆盘。
+分类（一遍扫描）：
+    陆 ↔ 陆            → land（国界 / 地块细线都从这套里按 tag 筛）
+    陆 ↔ 海            → coast
+    陆 ↔ 湖（water_id 183..213 或 parcel 湖号 1500..1530） → lake
 
 用法
     & "<python>" 工程/tools/pipeline/bake_line_network.py
@@ -23,6 +21,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import time
 from pathlib import Path
@@ -45,16 +44,15 @@ def load_u16(name: str) -> np.ndarray:
     return arr[:, :, 0].astype(np.uint16) + arr[:, :, 1].astype(np.uint16) * np.uint16(256)
 
 
-def load_owners() -> np.ndarray:
+def load_lut(name: str, col: str) -> np.ndarray:
     lut = np.zeros(65536, dtype=np.uint8)
-    path = ASSETS / "parcel_owners.txt"
+    path = ASSETS / name
     if not path.exists():
         return lut
-    import csv
     with path.open(encoding="utf-8-sig", newline="") as fh:
         for r in csv.DictReader(fh):
             try:
-                lut[int(r["parcel_id"])] = max(0, min(255, int(r["nation_index"])))
+                lut[int(r["parcel_id"])] = max(0, min(255, int(r[col])))
             except (KeyError, ValueError):
                 continue
     return lut
@@ -90,7 +88,7 @@ def simplify(pts: np.ndarray, tol: float) -> np.ndarray:
         return pts
 
     def dp(p, i, j):
-        pts_out = [i]
+        out = [i]
         stack = [(i, j)]
         while stack:
             a, b = stack.pop()
@@ -108,35 +106,32 @@ def simplify(pts: np.ndarray, tol: float) -> np.ndarray:
             k = int(np.argmax(d))
             if d[k] > tol:
                 m = a + 1 + k
-                pts_out.append(m)
+                out.append(m)
                 stack.append((a, m))
                 stack.append((m, b))
-        pts_out.append(j)
-        return sorted(set(pts_out))
+        out.append(j)
+        return sorted(set(out))
 
-    idx = dp(pts, 0, len(pts) - 1)
-    return pts[idx]
+    return pts[dp(pts, 0, len(pts) - 1)]
 
 
-def build_graph(edges: list[tuple[tuple[int, int], tuple[int, int]]]) -> dict:
-    g: dict[tuple[int, int], list[tuple[int, int]]] = {}
+def build_graph(edges):
+    g = {}
     for a, b in edges:
         g.setdefault(a, []).append(b)
         g.setdefault(b, []).append(a)
     return g
 
 
-def trace_chains(g: dict) -> list[np.ndarray]:
-    """按顶点走链：从三叉点出发，走到下一个三叉点；剩下的闭合成环。"""
+def trace_chains(g):
     deg = {v: len(n) for v, n in g.items()}
-    used: set[tuple[tuple[int, int], tuple[int, int]]] = set()
+    used = set()
 
     def key(a, b):
         return (a, b) if a <= b else (b, a)
 
-    chains: list[list[tuple[int, int]]] = []
-    starts = [v for v, d in deg.items() if d != 2]
-    for s in starts:
+    chains = []
+    for s in [v for v, d in deg.items() if d != 2]:
         for first in list(g[s]):
             if key(s, first) in used:
                 continue
@@ -157,7 +152,6 @@ def trace_chains(g: dict) -> list[np.ndarray]:
                 if cur == s:
                     break
             chains.append(chain)
-    # 剩余的环（没有三叉点的闭合边界）
     for s, nbrs in g.items():
         for first in nbrs:
             if key(s, first) in used:
@@ -182,6 +176,27 @@ def trace_chains(g: dict) -> list[np.ndarray]:
     return [np.array(c, dtype=np.float64) for c in chains]
 
 
+def side_classes(p0, p1, ids, nat, fac, w, h):
+    """一条链两侧的 (pid, nat, fac)：用第一段的方向定左右。"""
+    x0, y0 = int(round(p0[0])), int(round(p0[1]))
+    x1, y1 = int(round(p1[0])), int(round(p1[1]))
+    if x0 == x1:
+        a, b = (x0 - 1, y0), (x0, y0)
+        forward = y1 > y0
+    else:
+        a, b = (x0, y0 - 1), (x0, y0)
+        forward = x1 > x0
+    left, right = (a, b) if forward else (b, a)
+
+    def cls(c):
+        x, y = c
+        if x < 0 or y < 0 or x >= w or y >= h:
+            return [0, 0, 0]
+        return [int(ids[y, x]), int(nat[y, x]), int(fac[y, x])]
+
+    return cls(left), cls(right)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--width", type=int, default=DEFAULT_WIDTH)
@@ -190,95 +205,85 @@ def main() -> int:
     t0 = time.time()
 
     ids = load_u16("parcel_id_8192.png.bin")
-    lut = load_owners()
-    nat_full = lut[ids]
+    nat_full = load_lut("parcel_owners.txt", "nation_index")[ids]
+    fac_full = load_lut("faction_owners.txt", "faction_index")[ids]
     wid = load_u16("water_id_8192.png.bin")
     sea = np.asarray(Image.open(ASSETS / "sea_mask_8192.png.bin")) > 127
 
     w = args.width
     h = round(ids.shape[0] * w / ids.shape[1])
-    def rs(a, mode=Image.Resampling.NEAREST):
-        return np.asarray(Image.fromarray(a).resize((w, h), mode))
 
-    ids = rs(ids)
-    nat = rs(nat_full)
-    wid = rs(wid)
+    def rs(a):
+        return np.asarray(Image.fromarray(a).resize((w, h), Image.Resampling.NEAREST))
+
+    ids, nat, fac, wid = rs(ids), rs(nat_full), rs(fac_full), rs(wid)
     sea = rs(sea.astype(np.uint8)).astype(bool) > 0
+    nat_i, fac_i = nat.astype(np.int32), fac.astype(np.int32)
 
-    # 地块图里的湖号 1500..1530 和 water_id 的湖是两套形状，两边都要算湖
     is_lake = ((wid >= LAKE_LO) & (wid <= LAKE_HI)) | ((ids >= 1500) & (ids <= 1530))
     is_water = (wid >= 1) & ~sea
-    land = ~sea & ~is_water
-
-    # 每种边界一套边集
-    sets: dict[str, list[tuple[tuple[int, int], tuple[int, int]]]] = {
-        "national": [], "internal": [], "coast": [], "lake": [],
-    }
-
-    # 直接向量化：先给每格一个"类"，再比较
     klass = np.where(sea, -1, np.where(is_lake, -2, np.where(is_water, -3, ids.astype(np.int32))))
-    nat_i = nat.astype(np.int32)
 
-    # 竖直边：左右两格
+    edges = {"land": [], "coast": [], "lake": []}
+
+    def add(kind, v0, v1):
+        edges[kind].append((v0, v1))
+
+    # 竖直边
     l, r = klass[:, :-1], klass[:, 1:]
-    diff = l != r
     land_l, land_r = l >= 0, r >= 0
-    ys, xs = np.nonzero(diff & ~(land_l & land_r))
-    for y, x in zip(ys.tolist(), xs.tolist()):
-        a, b = int(l[y, x]), int(r[y, x])
-        if a >= 0 and b == -1 or b >= 0 and a == -1:
-            sets["coast"].append(((x + 1, y), (x + 1, y + 1)))
-        elif a >= 0 and b == -2 or b >= 0 and a == -2:
-            sets["lake"].append(((x + 1, y), (x + 1, y + 1)))
+    diff = l != r
     ys, xs = np.nonzero(diff & land_l & land_r)
     for y, x in zip(ys.tolist(), xs.tolist()):
-        if nat_i[y, x] != nat_i[y, x + 1]:
-            sets["national"].append(((x + 1, y), (x + 1, y + 1)))
-        else:
-            sets["internal"].append(((x + 1, y), (x + 1, y + 1)))
-
-    # 水平边：上下两格
+        add("land", (x + 1, y), (x + 1, y + 1))
+    ys, xs = np.nonzero(diff & (land_l ^ land_r))
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        a, b = int(l[y, x]), int(r[y, x])
+        if a == -1 or b == -1:
+            add("coast", (x + 1, y), (x + 1, y + 1))
+        elif a == -2 or b == -2:
+            add("lake", (x + 1, y), (x + 1, y + 1))
+    # 水平边
     l, r = klass[:-1, :], klass[1:, :]
-    diff = l != r
     land_l, land_r = l >= 0, r >= 0
-    ys, xs = np.nonzero(diff & ~(land_l & land_r))
-    for y, x in zip(ys.tolist(), xs.tolist()):
-        a, b = int(l[y, x]), int(r[y, x])
-        if a >= 0 and b == -1 or b >= 0 and a == -1:
-            sets["coast"].append(((x, y + 1), (x + 1, y + 1)))
-        elif a >= 0 and b == -2 or b >= 0 and a == -2:
-            sets["lake"].append(((x, y + 1), (x + 1, y + 1)))
+    diff = l != r
     ys, xs = np.nonzero(diff & land_l & land_r)
     for y, x in zip(ys.tolist(), xs.tolist()):
-        if nat_i[y, x] != nat_i[y + 1, x]:
-            sets["national"].append(((x, y + 1), (x + 1, y + 1)))
-        else:
-            sets["internal"].append(((x, y + 1), (x + 1, y + 1)))
+        add("land", (x, y + 1), (x + 1, y + 1))
+    ys, xs = np.nonzero(diff & (land_l ^ land_r))
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        a, b = int(l[y, x]), int(r[y, x])
+        if a == -1 or b == -1:
+            add("coast", (x, y + 1), (x + 1, y + 1))
+        elif a == -2 or b == -2:
+            add("lake", (x, y + 1), (x + 1, y + 1))
 
-    print(f"edges: " + "  ".join(f"{k}={len(v)}" for k, v in sets.items()) + f"  {time.time()-t0:.1f}s")
+    print("edges: " + "  ".join(f"{k}={len(v)}" for k, v in edges.items()) + f"  {time.time()-t0:.1f}s")
 
     scale = CANVAS_W / w
-    out: dict = {"canvas": [CANVAS_W, CANVAS_H], "width": w, "sets": {}}
-    for name, edges in sets.items():
-        if not edges:
+    out = {"canvas": [CANVAS_W, CANVAS_H], "width": w, "sets": {}}
+    for name, es in edges.items():
+        if not es:
             continue
-        g = build_graph(edges)
+        g = build_graph(es)
         chains = trace_chains(g)
+        items = []
         pts_total = 0
-        rings = []
         for c in chains:
             if len(c) < 2:
                 continue
-            world = c * scale
-            sm = simplify(smooth_open(world, 2, 15, 3), args.tol)
+            la, lb = side_classes(c[0], c[1], ids, nat_i, fac_i, w, h)
+            sm = simplify(smooth_open(c * scale, 2, 15, 3), args.tol)
             if len(sm) < 2:
                 continue
-            rings.append(sm.round(2).tolist())
+            items.append({"p": sm.round(2).tolist(), "a": la, "b": lb})
             pts_total += len(sm)
         junctions = sorted({tuple(p) for p, nbrs in g.items() if len(nbrs) >= 3})
-        jp = [[round(x * scale, 2), round(y * scale, 2)] for x, y in junctions]
-        out["sets"][name] = {"chains": rings, "junctions": jp}
-        print(f"  {name:9s} chains={len(rings):5d} pts={pts_total:7d} junctions={len(jp):5d}")
+        out["sets"][name] = {
+            "chains": items,
+            "junctions": [[round(x * scale, 2), round(y * scale, 2)] for x, y in junctions],
+        }
+        print(f"  {name:6s} chains={len(items):5d} pts={pts_total:7d} junctions={len(junctions):5d}")
 
     OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"→ {OUT.name}  {OUT.stat().st_size/1e6:.2f} MB  {time.time()-t0:.1f}s")

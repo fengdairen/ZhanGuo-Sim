@@ -74,7 +74,7 @@ public partial class MainWindow : Window
 
         Cards.Children.Add(Card(
             "烘焙",
-            "距离场（画完必跑，约 17 s）+ 归属表重建 + 山地斜线 + 国名分片。跑完重开舆图即可看到。",
+            "距离场（画完必跑，约 28 s，出 4096）+ 归属表重建 + 山地掩码 + 地表类别 + 国名分片。跑完重开舆图即可看到。",
             "可用", true,
             async () =>
             {

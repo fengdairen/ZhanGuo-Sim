@@ -655,6 +655,7 @@ public partial class MapView : Control
     private Sprite2D? _lakePixels;
     private ShaderMaterial? _lakePixelMat;
     private bool _showPixelLakes = true;
+    private bool _showCoast = true;
     private MapRiverLayer _riverLayer = null!;
     /// <summary>当前选择层级：显式三态，保证"选了什么就只亮什么"。</summary>
     private enum SelLevel { None, Nation, Faction, Parcel }
@@ -1246,12 +1247,12 @@ public partial class MapView : Control
             _coastLayer.SetZoom(_zoom);
         if (_lakeLines != null)
         {
-            _lakeLines.Visible = _zoom > 0.9f;
+            _lakeLines.Visible = _showPixelLakes && _zoom > 0.9f;
             if (_lakeLines.Visible) _lakeLines.SetStyle(_zoom, 3.0f, new Color(0.243f, 0.486f, 0.651f, 1f));
         }
         if (_coastLines != null)
         {
-            _coastLines.Visible = _zoom > 0.9f;
+            _coastLines.Visible = _showCoast && _zoom > 0.9f;
             if (_coastLines.Visible) _coastLines.SetStyle(_zoom, 4.5f, new Color(0.251f, 0.376f, 0.435f, 1f));
         }
             _cityMarkersZoom();
@@ -1284,7 +1285,7 @@ public partial class MapView : Control
         _borderMat.SetShaderParameter("internal_width_px",
             UseDistBorders ? Mathf.Lerp(0.85f, 1.0f, lod) : Mathf.Lerp(0.8f, 1.6f, lod));
         var nationalW = _widthOverride > 0f ? _widthOverride
-            : (UseDistBorders ? Mathf.Lerp(1.35f, 3.0f, lod) : Mathf.Lerp(2.2f, 2.8f, lod));
+            : (UseDistBorders ? Mathf.Lerp(1.5f, 4.0f, lod) : Mathf.Lerp(2.2f, 2.8f, lod));
         _borderMat.SetShaderParameter("width_px", nationalW);
         // 0.9× 以上国界交给线网络（平滑、端点钉在三叉点）；更远处仍用 shader 的国界（带淡晕更耐看）
         var useLines = _zoom > 0.9f && _nationalLines != null;
@@ -1301,7 +1302,7 @@ public partial class MapView : Control
         {
             _internalLines.Visible = _showInternal && innerGate > 0.01f;
             if (_internalLines.Visible)
-                _internalLines.SetStyle(_zoom, Mathf.Lerp(0.8f, 1.2f, lod),
+                _internalLines.SetStyle(_zoom, Mathf.Lerp(0.9f, 1.4f, lod),
                     new Color(0.20f, 0.15f, 0.10f, _internalAlpha * innerGate));
         }
         _borderMat.SetShaderParameter("internal_vis",
@@ -1886,6 +1887,7 @@ public partial class MapView : Control
         _showInternal = alpha > 0.01f;
         _internalAlpha = alpha > 0.01f ? alpha : 0.15f;
         _borderMat.SetShaderParameter("internal_alpha", _showInternal ? _internalAlpha : 0f);
+        ApplyTransform();   // 折线层的可见度也在 ApplyTransform 里
     }
 
     public void SelectNationById(string id)
@@ -2043,13 +2045,14 @@ public partial class MapView : Control
         {
             _showPixelLakes = v;
             if (_lakePixels != null) _lakePixels.Visible = v;
+            ApplyTransform();
         }));
-        rv.AddChild(Toggle("海岸", true, v => { _coastLayer.Visible = v; }));
+        rv.AddChild(Toggle("海岸", true, v => { _showCoast = v; _coastLayer.Visible = v; ApplyTransform(); }));
         rv.AddChild(Toggle("城邑点", true, v => { _cities.Visible = v; }));
         rv.AddChild(Toggle("地名", true, v => { _showNames = v; UpdateLabels(); }));
         rv.AddChild(Toggle("国名", true, v => { _showNationNames = v; UpdateLabels(); }));
         rv.AddChild(Toggle("势力模式", false, v => SetFactionMode(v)));
-        rv.AddChild(Toggle("内部地块线", true, v => SetInternalAlpha(v ? 0.10f : 0.0f)));
+        rv.AddChild(Toggle("内部地块线", true, v => SetInternalAlpha(v ? 0.15f : 0.0f)));
         rv.AddChild(Toggle("山地", true, v => { _showMountains = v; ApplyTransform(); }));
         rv.AddChild(Toggle("山地斜线", true, v =>
         {

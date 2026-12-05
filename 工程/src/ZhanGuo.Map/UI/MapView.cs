@@ -130,7 +130,7 @@ public partial class MapView : Control
             if (hl_level == 1 && selected_nation > 0 && n0 == selected_nation) hl = 0.30;
             if (hl_level == 2 && selected_faction > 0 && fpc == selected_faction) hl = 0.52;
             // 地块级提亮在贴边处淡出：不然像素台阶会顶出色带（色带现在是平滑折线）
-            if (hl_level == 3 && selected_parcel > 0 && pc == selected_parcel) hl = 0.85 * smoothstep(0.0, 3.5, d);
+            if (hl_level == 3 && selected_parcel > 0 && pc == selected_parcel) hl = 0.85 * smoothstep(0.0, 6.0, d);
 
             rgb = mix(rgb, vec3(0.22, 0.16, 0.11),
                       inner * shade_strength * (1.0 - flat_fill) * (1.0 - hl));

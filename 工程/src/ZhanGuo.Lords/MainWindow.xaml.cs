@@ -99,6 +99,7 @@ public partial class MainWindow : Window
         await ServerHost.RunBakeAsync("dist", log);
         await ServerHost.RunBakeAsync("owners", log);
         await ServerHost.RunBakeAsync("terrain", log);   // 改了地形（山地斜线）就得重烘这张贴图
+        await ServerHost.RunBakeAsync("surface", log);   // 地表类别图（纸面颗粒按它选强度）
         await ServerHost.RunBakeAsync("parts", log);     // 国名分片：按像素连通块重算锚点
     }
 

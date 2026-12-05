@@ -316,6 +316,23 @@ public sealed class MapData
         return (Load("water_id_8192.png.bin"), Load("lake_dist_8192.png.bin"));
     }
 
+    /// <summary>地表类别图（R8：0 平原 / 1 山地 / 2 湖 / 3 海），给纸面颗粒选强度。
+    /// 优先 4096，再退 2048（默认 2048）。</summary>
+    public Texture2D? LoadSurfaceTexture()    {
+        foreach (var rel in new[] { "parcel_surface_4096.png.bin", "parcel_surface_2048.png.bin" })
+        {
+            var path = "res://assets/map/" + rel;
+            if (!Godot.FileAccess.FileExists(path)) continue;
+            var image = DecodePng(path);
+            if (image == null) continue;
+            if (image.GetFormat() != Image.Format.R8) image.Convert(Image.Format.R8);
+            var texture = ImageTexture.CreateFromImage(image);
+            image.Dispose();
+            return texture;
+        }
+        return null;
+    }
+
     /// <summary>山地掩码（R8，255=山地）。斜线由 HatchShader 按屏幕尺度现算，这张只存"哪些像素是山地"。
     /// 优先 4096，再退 2048。</summary>
     public Texture2D? LoadTerrainMaskTexture()    {

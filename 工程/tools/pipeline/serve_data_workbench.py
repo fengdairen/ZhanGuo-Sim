@@ -248,6 +248,7 @@ BAKE_SCRIPTS = {
     "dist": "bake_parcel_dist.py",
     "owners": "derive_parcel_owners.py",
     "terrain": "bake_terrain_hatch.py",
+    "surface": "bake_surface_class.py",
     "parts": "bake_nation_parts.py",
     "id": "bake_parcel_id.py",
     "lakepixels": "bake_lake_pixels.py",

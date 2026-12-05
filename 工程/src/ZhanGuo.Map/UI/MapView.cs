@@ -350,6 +350,48 @@ public partial class MapView : Control
         }
         """;
 
+    /// <summary>
+    /// 纸面颗粒（2026-12-05）：推近时纸不是纯色。按地表类别给强度（山地粗、平原细、湖海不叠），
+    /// 世界坐标的 2 层值噪声，乘法压在纸底上——填色只有 0.24 alpha，细节必须落在纸上才看得见。
+    /// </summary>
+    private const string SurfaceGrainShader = """
+        shader_type canvas_item;
+        render_mode unshaded, blend_mul;
+
+        uniform sampler2D surface : filter_nearest, repeat_disable;
+        uniform vec2 canvas_size = vec2(9101.0, 8509.0);
+        uniform float zoom = 1.0;
+        uniform float grain = 0.09;
+
+        float hash21(vec2 p) {
+            p = fract(p * vec2(123.34, 456.21));
+            p += dot(p, p + 45.32);
+            return fract(p.x * p.y);
+        }
+        float vnoise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            float a = hash21(i);
+            float b = hash21(i + vec2(1.0, 0.0));
+            float c = hash21(i + vec2(0.0, 1.0));
+            float d = hash21(i + vec2(1.0, 1.0));
+            return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+
+        void fragment() {
+            float vis = smoothstep(0.8, 1.8, zoom);   // 远看纸是平的，1.3× 只出一半
+            if (vis <= 0.001) discard;
+            int cls = int(texture(surface, UV).r * 255.0 + 0.5);
+            float g = (cls == 1) ? grain : ((cls == 2 || cls == 3) ? 0.0 : grain * 0.45);
+            if (g <= 0.0) discard;
+            vec2 w = UV * canvas_size;
+            float n = vnoise(w / 6.0) * 0.55 + vnoise(w / 19.0) * 0.45;
+            float k = (n - 0.5) * 2.0 * g * vis;
+            COLOR = vec4(vec3(1.0 + k), 1.0);
+        }
+        """;
+
     private const string HatchShader = """
         shader_type canvas_item;
         render_mode unshaded, blend_mul;
@@ -624,6 +666,8 @@ public partial class MapView : Control
     private ShaderMaterial? _hatchMat;
     private bool _showHatch = true;
     private Sprite2D? _silk;
+    private ShaderMaterial? _surfMat;
+    private Sprite2D? _surfGrain;
     private bool _showMountains = true;
     private readonly MapVectorLayer _vectors;
     private readonly MapCoastLayer _coastLayer;
@@ -754,6 +798,24 @@ public partial class MapView : Control
                 Material = new CanvasItemMaterial { BlendMode = CanvasItemMaterial.BlendModeEnum.Mul },
             };
             _world.AddChild(_silk);
+        }
+
+        // 纸面颗粒：压在山地与平原上，湖海不叠（各自有自己的层）
+        var surfaceTex = _data.LoadSurfaceTexture();
+        if (surfaceTex != null)
+        {
+            _surfMat = new ShaderMaterial { Shader = new Shader { Code = SurfaceGrainShader } };
+            _surfMat.SetShaderParameter("surface", surfaceTex);
+            _surfMat.SetShaderParameter("canvas_size", _data.Meta.Canvas);
+            _surfMat.SetShaderParameter("zoom", 1.0f);
+            _surfGrain = new Sprite2D
+            {
+                Texture = MakeWhiteTexture(),
+                Centered = false,
+                Scale = _data.Meta.Canvas,
+                Material = _surfMat,
+            };
+            _world.AddChild(_surfGrain);
         }
 
         _sea = new MapSeaLayer { Data = _data };
@@ -1175,6 +1237,7 @@ public partial class MapView : Control
             _hatch.Modulate = new Color(1, 1, 1, hatchVis);
             _hatchMat?.SetShaderParameter("zoom", Mathf.Max(_zoom, 0.02f));
         }
+        _surfMat?.SetShaderParameter("zoom", _zoom);
 
         if (_mountains != null)
         {
@@ -1730,7 +1793,7 @@ public partial class MapView : Control
     public void SetFrontierBorders(bool on) => _borderMat.SetShaderParameter("frontier_on", on ? 1f : 0f);
     public void DebugHideFill() => _fill.Visible = false;
 
-    public void DebugHideSilk() { if (_silk != null) _silk.Visible = false; }
+    public void DebugHideSilk() { if (_silk != null) _silk.Visible = false; if (_surfGrain != null) _surfGrain.Visible = false; }
 
     public void SetBorderWidth(float width)
     {

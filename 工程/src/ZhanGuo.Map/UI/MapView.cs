@@ -400,24 +400,25 @@ public partial class MapView : Control
         render_mode unshaded, blend_mul;
 
         // 山地斜线：**乘**到底下的颜色上，只把亮度压下去，不盖一层黑。
-        // 斜线不再烘进贴图（2026-12-05）：贴图只存"哪些像素是山地"，条纹按屏幕尺度现算，
-        // 这样 0.5× 和 2.6× 的条纹都是 40–110 屏幕 px，不会放大成一条条色带。
+        // 贴图只存"哪些像素是山地"；条纹按**世界坐标**现算，周期固定（84 / 42 两个网格）。
+        // 注意：周期不能随 zoom 连续变——一变，图案就会在世界里滑动，缩放时看着像闪动。
+        // 推近时只是把 42 世界 px 那套的权重淡进来（84 是它的两倍，网格对齐），只变密度、不滑动。
         uniform sampler2D terrain_mask : filter_linear, repeat_disable;
         uniform vec2 canvas_size = vec2(9101.0, 8509.0);
         uniform float zoom = 1.0;
         uniform float strength = 0.11;      // 压暗幅度（用户口径 11%）
-        uniform float period_px = 84.0;     // 屏幕 px，旧口径（1.3× 时 = 84 世界 px）
-        uniform float stripe_px = 42.0;     // 屏幕 px，条宽 = 周期一半
+        uniform float period_world = 84.0;  // 世界 px，固定
 
         void fragment() {
             float m = texture(terrain_mask, UV).r;
             if (m < 0.5) discard;
             float mod_a = COLOR.a;                       // sprite.modulate.a 控制淡入
-            // 屏幕口径夹在 40–110 px：1.3× 以下完全保持旧观感，再往上不跟着放大
-            float period = clamp(period_px * zoom, 40.0, 110.0) / max(zoom, 0.02);
             vec2 w = UV * canvas_size;
-            float s = mod(w.x + w.y, period);
-            float stripe = step(s / period, stripe_px / period_px);
+            float ws = w.x + w.y;
+            float f84 = step(mod(ws, period_world) / period_world, 0.5);
+            float f42 = step(mod(ws, period_world * 0.5) / (period_world * 0.5), 0.5);
+            float t = smoothstep(1.35, 2.3, zoom);
+            float stripe = mix(f84, f42, t);
             float k = strength * stripe * mod_a;
             if (k <= 0.001) discard;
             COLOR = vec4(vec3(1.0 - k), 1.0);
@@ -520,7 +521,7 @@ public partial class MapView : Control
         uniform float width_px = 2.8;
         uniform float internal_width_px = 1.2;
         uniform float internal_vis = 1.0;
-        uniform float internal_alpha = 0.10;   // 地块细线的中心不透明度（用户口径 10%）
+        uniform float internal_alpha = 0.15;   // 地块细线的中心不透明度（用户口径 15%）
         uniform float selection_only = 0.0;    // 保留给"旧选中层"的兼容开关，现已不用
         uniform float national_vis = 1.0;
         uniform float national_wide = 0.0;
@@ -713,7 +714,7 @@ public partial class MapView : Control
     private bool _showNames = true;
     private bool _showRiverNames = true;
     private bool _debugParcels;
-    private float _internalAlpha = 0.10f;
+    private float _internalAlpha = 0.15f;
     /// <summary>二级选择：当前选中的地块号（0 = 没选）。点了国之后再点地块才有值。</summary>
     private int _selectedParcel;
     /// <summary>每座城邑落在哪个地块（用拾取图算一次）。城邑点/地名只显示选中地块里的。</summary>
@@ -1239,7 +1240,7 @@ public partial class MapView : Control
         _borderMat.SetShaderParameter("internal_width_px",
             UseDistBorders ? Mathf.Lerp(0.85f, 1.0f, lod) : Mathf.Lerp(0.8f, 1.6f, lod));
         _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride
-            : (UseDistBorders ? Mathf.Lerp(1.35f, 1.6f, lod) : Mathf.Lerp(2.2f, 2.8f, lod)));
+            : (UseDistBorders ? Mathf.Lerp(1.35f, 2.5f, lod) : Mathf.Lerp(2.2f, 2.8f, lod)));
 
         if (_hatch != null)
         {
@@ -1818,7 +1819,7 @@ public partial class MapView : Control
         // 0 = 关掉内部地块线；非 0 时用它当线中心的不透明度（默认 0.20），
         // 远看仍由缩放分级（internal_vis）淡出。见 ApplyTransform。
         _showInternal = alpha > 0.01f;
-        _internalAlpha = alpha > 0.01f ? alpha : 0.10f;
+        _internalAlpha = alpha > 0.01f ? alpha : 0.15f;
         _borderMat.SetShaderParameter("internal_alpha", _showInternal ? _internalAlpha : 0f);
     }
 
@@ -2126,7 +2127,7 @@ public partial class MapView : Control
             case Key.Escape: SelectNation(0); break;
             case Key.Equal: SmoothZoomAt(ViewRect().GetCenter(), 1.25f); break;
             case Key.Minus: SmoothZoomAt(ViewRect().GetCenter(), 1 / 1.25f); break;
-            case Key.B: SetInternalAlpha(_internalAlpha > 0.01f ? 0.0f : 0.10f); break;
+            case Key.B: SetInternalAlpha(_internalAlpha > 0.01f ? 0.0f : 0.15f); break;
             case Key.P: SetDebugParcels(!_debugParcels); break;
             case Key.L: _showNames = !_showNames; UpdateLabels(); break;
             default: return;

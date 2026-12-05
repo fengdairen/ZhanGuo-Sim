@@ -682,7 +682,10 @@ public partial class MapView : Control
     private readonly MapVectorLayer _vectors;
     private readonly MapCoastLayer _coastLayer;
     private readonly Sprite2D _borders;
-    private MapBorderPathLayer? _borderPaths;
+    private MapLineMeshLayer? _nationalLines;
+    private MapLineMeshLayer? _internalLines;
+    private MapLineMeshLayer? _lakeLines;
+    private MapLineMeshLayer? _coastLines;
     private readonly ShaderMaterial _borderMat;
     private readonly MapCityLayer _cities;
     private readonly MapFrameLayer _frame;
@@ -896,6 +899,14 @@ public partial class MapView : Control
             }
         }
 
+        // 湖岸线网络（放大时盖住湖面像素边）：和国界同一套折线，颜色沿用湖的描边色
+        if (_data.LineSets.TryGetValue("lake", out var lakeSet) && lakeSet.Chains.Length > 0)
+        {
+            _lakeLines = new MapLineMeshLayer { Visible = false };
+            _world.AddChild(_lakeLines);
+            _lakeLines.Build(lakeSet, new Color(0.243f, 0.486f, 0.651f, 1f), 3.0f);
+        }
+
         // 河流图层在"边界之后"才挂（见下面 _borders 插入点）：边界照常画满，河流盖在上面。
 
         var mountTexture = _data.LoadMountains();
@@ -984,9 +995,19 @@ public partial class MapView : Control
         // 边界放在水系之下：河湖压在界线上，不会出现"界线把河盖没"
         _vectors.MoveChild(_borders, 0);
 
-        // 国界折线层：放大时用平滑折线（像素仍是真相，折线是渲染缓存）
-        _borderPaths = new MapBorderPathLayer { Data = _data, Visible = false };
-        _vectors.AddChild(_borderPaths);
+        // 线网络层（国界 + 地块细线）：一条链一条三角带，shader 按屏幕 px 扩宽
+        if (_data.LineSets.TryGetValue("national", out var natSet) && natSet.Chains.Length > 0)
+        {
+            _nationalLines = new MapLineMeshLayer { Visible = false };
+            _vectors.AddChild(_nationalLines);
+            _nationalLines.Build(natSet, new Color(0.20f, 0.15f, 0.10f, 1f), 3.5f);
+        }
+        if (_data.LineSets.TryGetValue("internal", out var intSet) && intSet.Chains.Length > 0)
+        {
+            _internalLines = new MapLineMeshLayer { Visible = false };
+            _vectors.AddChild(_internalLines);
+            _internalLines.Build(intSet, new Color(0.20f, 0.15f, 0.10f, _internalAlpha), 1.0f);
+        }
 
         // 河流必须在边界**之后**挂：边界是完整的一层（河沿线也不许挖洞），
         // 河流只是盖在它上面的新图层。之前靠 shader 把水体像素 discard 掉，
@@ -1043,6 +1064,14 @@ public partial class MapView : Control
         // 海岸线：像素驱动（coast_dist），压在国界之上
         _coastLayer = new MapCoastLayer { Data = _data };
         _world.AddChild(_coastLayer);
+
+        // 海岸线网络（同一条管线，颜色沿用海岸的深蓝绿）
+        if (_data.LineSets.TryGetValue("coast", out var coastSet) && coastSet.Chains.Length > 0)
+        {
+            _coastLines = new MapLineMeshLayer { Visible = false };
+            _world.AddChild(_coastLines);
+            _coastLines.Build(coastSet, new Color(0.251f, 0.376f, 0.435f, 1f), 4.5f);
+        }
 
 
         // 放大用的矢量地块边界（在 shader 边界之上，避免位图阶梯）
@@ -1215,6 +1244,16 @@ public partial class MapView : Control
             _vectors.SetZoom(_zoom);
             _sea.SetZoom(_zoom);
             _coastLayer.SetZoom(_zoom);
+        if (_lakeLines != null)
+        {
+            _lakeLines.Visible = _zoom > 0.9f;
+            if (_lakeLines.Visible) _lakeLines.SetStyle(_zoom, 3.0f, new Color(0.243f, 0.486f, 0.651f, 1f));
+        }
+        if (_coastLines != null)
+        {
+            _coastLines.Visible = _zoom > 0.9f;
+            if (_coastLines.Visible) _coastLines.SetStyle(_zoom, 4.5f, new Color(0.251f, 0.376f, 0.435f, 1f));
+        }
             _cityMarkersZoom();
             _frame.Zoom = _zoom;
             _frame.QueueRedraw();
@@ -1241,21 +1280,32 @@ public partial class MapView : Control
         _fillMat.SetShaderParameter("shade_strength", 0.15f * lod);
         var innerVis = Gate(0.32f, 0.78f, _zoom);   // 远看：地块线彻底不画
         // 推近到 0.95x 以上改由矢量层画（shader 线跟着位图阶梯走，放大会露齿）
-        _borderMat.SetShaderParameter("internal_vis", _showInternal ? innerVis : 0f);
         _borderMat.SetShaderParameter("national_wide", 1f);
         _borderMat.SetShaderParameter("internal_width_px",
             UseDistBorders ? Mathf.Lerp(0.85f, 1.0f, lod) : Mathf.Lerp(0.8f, 1.6f, lod));
         var nationalW = _widthOverride > 0f ? _widthOverride
             : (UseDistBorders ? Mathf.Lerp(1.35f, 3.0f, lod) : Mathf.Lerp(2.2f, 2.8f, lod));
         _borderMat.SetShaderParameter("width_px", nationalW);
-        // 0.9× 以上国界交给折线层（平滑、不沿像素台阶）；更远处仍用 shader 的国界（带淡晕更耐看）
-        var useBorderPaths = _zoom > 0.9f && _borderPaths != null && _borderPaths.Data.BorderRings.Count > 0;
-        _borderMat.SetShaderParameter("national_vis", useBorderPaths ? 0f : 1f);
-        if (_borderPaths != null)
+        // 0.9× 以上国界交给线网络（平滑、端点钉在三叉点）；更远处仍用 shader 的国界（带淡晕更耐看）
+        var useLines = _zoom > 0.9f && _nationalLines != null;
+        _borderMat.SetShaderParameter("national_vis", useLines ? 0f : 1f);
+        if (_nationalLines != null)
         {
-            _borderPaths.Visible = useBorderPaths;
-            if (useBorderPaths) _borderPaths.SetZoom(_zoom, nationalW);
+            _nationalLines.Visible = useLines;
+            if (useLines) _nationalLines.SetStyle(_zoom, nationalW, new Color(0.20f, 0.15f, 0.10f, 1f));
         }
+
+        // 地块细线：有网格就用网格（平滑），没有才退回 shader
+        var innerGate = Gate(0.32f, 0.78f, _zoom);
+        if (_internalLines != null)
+        {
+            _internalLines.Visible = _showInternal && innerGate > 0.01f;
+            if (_internalLines.Visible)
+                _internalLines.SetStyle(_zoom, Mathf.Lerp(0.8f, 1.2f, lod),
+                    new Color(0.20f, 0.15f, 0.10f, _internalAlpha * innerGate));
+        }
+        _borderMat.SetShaderParameter("internal_vis",
+            _internalLines != null ? 0f : (_showInternal ? innerVis : 0f));
 
         if (_hatch != null)
         {

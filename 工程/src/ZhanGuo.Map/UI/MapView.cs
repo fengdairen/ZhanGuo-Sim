@@ -54,7 +54,7 @@ public partial class MapView : Control
         uniform float fill_alpha = 0.12;
         uniform float flat_fill = 0.0;
         uniform float shade_strength = 0.55;
-        uniform float shade_width = 14.0;
+        uniform float shade_width = 7.0;
         uniform int selected_nation = -1;
         uniform int hover_nation = -1;
 
@@ -521,7 +521,7 @@ public partial class MapView : Control
         uniform float width_px = 2.8;
         uniform float internal_width_px = 1.2;
         uniform float internal_vis = 1.0;
-        uniform float internal_alpha = 0.15;   // 地块细线的中心不透明度（用户口径 15%）
+        uniform float internal_alpha = 0.20;   // 地块细线的中心不透明度（用户口径 20%）
         uniform float selection_only = 0.0;    // 保留给"旧选中层"的兼容开关，现已不用
         uniform float national_vis = 1.0;
         uniform float national_wide = 0.0;
@@ -721,7 +721,7 @@ public partial class MapView : Control
     private bool _showNames = true;
     private bool _showRiverNames = true;
     private bool _debugParcels;
-    private float _internalAlpha = 0.15f;
+    private float _internalAlpha = 0.20f;
     /// <summary>二级选择：当前选中的地块号（0 = 没选）。点了国之后再点地块才有值。</summary>
     private int _selectedParcel;
     /// <summary>每座城邑落在哪个地块（用拾取图算一次）。城邑点/地名只显示选中地块里的。</summary>
@@ -854,7 +854,7 @@ public partial class MapView : Control
         _fillMat.SetShaderParameter("texel_world", _data.Meta.TexelWorld);
         _fillMat.SetShaderParameter("fill_alpha", 0.12f);
         _fillMat.SetShaderParameter("shade_strength", 0.55f);
-        _fillMat.SetShaderParameter("shade_width", 14.0f);
+        _fillMat.SetShaderParameter("shade_width", 7.0f);
         _fillMat.SetShaderParameter("selected_nation", -1);
         _fillMat.SetShaderParameter("hover_nation", -1);
         _fillMat.SetShaderParameter("debug_parcels", false);
@@ -1885,7 +1885,7 @@ public partial class MapView : Control
         // 0 = 关掉内部地块线；非 0 时用它当线中心的不透明度（默认 0.20），
         // 远看仍由缩放分级（internal_vis）淡出。见 ApplyTransform。
         _showInternal = alpha > 0.01f;
-        _internalAlpha = alpha > 0.01f ? alpha : 0.15f;
+        _internalAlpha = alpha > 0.01f ? alpha : 0.20f;
         _borderMat.SetShaderParameter("internal_alpha", _showInternal ? _internalAlpha : 0f);
         ApplyTransform();   // 折线层的可见度也在 ApplyTransform 里
     }
@@ -2052,7 +2052,7 @@ public partial class MapView : Control
         rv.AddChild(Toggle("地名", true, v => { _showNames = v; UpdateLabels(); }));
         rv.AddChild(Toggle("国名", true, v => { _showNationNames = v; UpdateLabels(); }));
         rv.AddChild(Toggle("势力模式", false, v => SetFactionMode(v)));
-        rv.AddChild(Toggle("内部地块线", true, v => SetInternalAlpha(v ? 0.15f : 0.0f)));
+        rv.AddChild(Toggle("内部地块线", true, v => SetInternalAlpha(v ? 0.20f : 0.0f)));
         rv.AddChild(Toggle("山地", true, v => { _showMountains = v; ApplyTransform(); }));
         rv.AddChild(Toggle("山地斜线", true, v =>
         {
@@ -2195,7 +2195,7 @@ public partial class MapView : Control
             case Key.Escape: SelectNation(0); break;
             case Key.Equal: SmoothZoomAt(ViewRect().GetCenter(), 1.25f); break;
             case Key.Minus: SmoothZoomAt(ViewRect().GetCenter(), 1 / 1.25f); break;
-            case Key.B: SetInternalAlpha(_internalAlpha > 0.01f ? 0.0f : 0.15f); break;
+            case Key.B: SetInternalAlpha(_internalAlpha > 0.01f ? 0.0f : 0.20f); break;
             case Key.P: SetDebugParcels(!_debugParcels); break;
             case Key.L: _showNames = !_showNames; UpdateLabels(); break;
             default: return;

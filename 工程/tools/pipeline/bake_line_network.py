@@ -177,24 +177,30 @@ def trace_chains(g):
 
 
 def side_classes(p0, p1, ids, nat, fac, w, h):
-    """一条链两侧的 (pid, nat, fac)：用第一段的方向定左右。"""
-    x0, y0 = int(round(p0[0])), int(round(p0[1]))
-    x1, y1 = int(round(p1[0])), int(round(p1[1]))
-    if x0 == x1:
-        a, b = (x0 - 1, y0), (x0, y0)
-        forward = y1 > y0
-    else:
-        a, b = (x0, y0 - 1), (x0, y0)
-        forward = x1 > x0
-    left, right = (a, b) if forward else (b, a)
+    """链的第一段两侧的 (pid, nat, fac)。
 
-    def cls(c):
-        x, y = c
-        if x < 0 or y < 0 or x >= w or y >= h:
+    用**几何法向**定左右，和着色器里的 
+ = (-dy, dx) 同一套约定：
+    取线段中点、沿法向各偏半格落到哪两格。
+    2026-12-05 踩过：老版本按"北/南"硬编码，水平边和着色器法向反的，
+    色带就铺到对面去了（河两侧来回跳）。
+    """
+    x0, y0 = float(p0[0]), float(p0[1])
+    x1, y1 = float(p1[0]), float(p1[1])
+    dx, dy = x1 - x0, y1 - y0
+    L = (dx * dx + dy * dy) ** 0.5 or 1.0
+    nx, ny = -dy / L, dx / L
+    mx, my = (x0 + x1) * 0.5, (y0 + y1) * 0.5
+
+    def cls(cx, cy):
+        if cx < 0 or cy < 0 or cx >= w or cy >= h:
             return [0, 0, 0]
-        return [int(ids[y, x]), int(nat[y, x]), int(fac[y, x])]
+        return [int(ids[cy, cx]), int(nat[cy, cx]), int(fac[cy, cx])]
 
-    return cls(left), cls(right)
+    import math
+    left = cls(int(math.floor(mx + nx * 0.5)), int(math.floor(my + ny * 0.5)))
+    right = cls(int(math.floor(mx - nx * 0.5)), int(math.floor(my - ny * 0.5)))
+    return left, right
 
 
 def main() -> int:

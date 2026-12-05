@@ -278,6 +278,77 @@ def atomic_write(path: Path, text: str):
 
 PIPE = ROOT / "工程" / "tools" / "pipeline"
 
+# 同一个地块图只允许一个写者在跑：Ctrl+S 和自动存可能撞在一起，
+# 两个"整图读-改-写"交错就会写出半张图。
+_parcel_lock = threading.Lock()
+
+
+def save_parcel_pixels(edits: list) -> tuple[dict, int]:
+    """把 [[x,y,id], …] 写进 parcel_id（原地覆盖 + 回读校验）。
+
+    返回 (给客户端的 JSON, HTTP 状态码)。调用方负责 try/except。
+    性能：整图 decode ~0.4 s、拼 u16 ~0.26 s、拆回两通道 ~0.29 s、PNG 编码 ~0.8 s。
+    编码用默认压缩（去掉 optimize=True：它多花 1.4 s，只省 67 KB）。
+    校验改成"回读整个文件、和刚写的字节逐字节比"，比原来"解码后抽查几个像素"
+    更快也更严（整张图都验了）。
+    """
+    import io
+    import numpy as np
+    from PIL import Image
+
+    with _parcel_lock:
+        if not edits:
+            return {"ok": True, "applied": 0}, 200
+        with Image.open(PARCEL_ID) as img:
+            arr = np.array(img)                       # (H, W, 2): L=低字节 A=高字节
+        ids = arr[:, :, 0].astype(np.uint16) | (arr[:, :, 1].astype(np.uint16) << 8)
+        h, w = ids.shape
+        applied = 0
+        for e in edits:
+            try:
+                x, y, vid = int(e[0]), int(e[1]), int(e[2])
+            except Exception:
+                continue
+            if 0 <= x < w and 0 <= y < h and 0 <= vid < 4096:
+                ids[y, x] = vid
+                applied += 1
+        if not applied:
+            return {"ok": True, "applied": 0}, 200
+
+        PARCEL_BAK.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
+        (PARCEL_BAK / f"parcel_id-{stamp}.png.bin").write_bytes(PARCEL_ID.read_bytes())
+        for p in sorted(PARCEL_BAK.glob("parcel_id-*.png.bin"))[:-30]:
+            p.unlink(missing_ok=True)
+
+        out = np.zeros((h, w, 2), dtype=np.uint8)
+        out[:, :, 0] = (ids & 0xFF).astype(np.uint8)
+        out[:, :, 1] = (ids >> 8).astype(np.uint8)
+        buf = io.BytesIO()
+        Image.fromarray(out, "LA").save(buf, format="PNG")
+        raw = buf.getvalue()
+
+        mode = None
+        try:
+            with open(PARCEL_ID, "r+b") as fh:
+                fh.seek(0); fh.write(raw); fh.truncate(); fh.flush(); os.fsync(fh.fileno())
+            mode = "inplace"
+        except OSError:
+            tmp = PARCEL_ID.with_suffix(PARCEL_ID.suffix + ".tmp")
+            tmp.write_bytes(raw)
+            for _ in range(60):
+                try:
+                    os.replace(tmp, PARCEL_ID); mode = "replace"; break
+                except OSError:
+                    time.sleep(0.25)
+            if mode is None:
+                return {"error": "文件被占用", "retry": True}, 409
+
+        if PARCEL_ID.read_bytes() != raw:
+            return {"error": "落盘校验失败：文件内容与写入不一致", "retry": True}, 500
+        return {"ok": True, "applied": applied, "mode": mode, "verified": True}, 200
+
+
 class Server(ThreadingHTTPServer):
     # Windows 下 SO_REUSEADDR 会让第二个实例也能绑上同一端口（于是两个服务并存），
     # 关掉它，重复启动才能被检测到并提示「已在运行」。
@@ -463,7 +534,8 @@ class Handler(SimpleHTTPRequestHandler):
                 with Image.open(PARCEL_ID) as src:
                     arr = np.array(src)                       # (H, W, 2): L=低字节 A=高字节
                 ids = arr[:, :, 0].astype(np.uint16) | (arr[:, :, 1].astype(np.uint16) << 8)
-                return self._raw(ids.astype("<u2").tobytes(), "application/octet-stream",
+                # uint16 在本机就是小端（Windows x64）；直接 tobytes 省掉一次 125 MB 的 astype 拷贝
+                return self._raw(ids.tobytes(), "application/octet-stream",
                                  {"X-W": ids.shape[1], "X-H": ids.shape[0], "X-DTYPE": "u16le"})
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
@@ -644,61 +716,8 @@ class Handler(SimpleHTTPRequestHandler):
                 edits = data.get("edits") or []
                 if not isinstance(edits, list):
                     return self._json({"error": "edits 必须是数组"}, 400)
-                import io
-                import numpy as np
-                from PIL import Image
-                with Image.open(PARCEL_ID) as img:
-                    arr = np.array(img)                       # (H, W, 2)
-                ids = arr[:, :, 0].astype(np.uint16) | (arr[:, :, 1].astype(np.uint16) << 8)
-                h, w = ids.shape
-                applied, checked = 0, []
-                for e in edits:
-                    try:
-                        x, y, vid = int(e[0]), int(e[1]), int(e[2])
-                    except Exception:
-                        continue
-                    if 0 <= x < w and 0 <= y < h and 0 <= vid < 4096:
-                        ids[y, x] = vid
-                        applied += 1
-                        checked.append((x, y, vid))
-                if not applied:
-                    return self._json({"ok": True, "applied": 0})
-                PARCEL_BAK.mkdir(parents=True, exist_ok=True)
-                stamp = time.strftime("%Y%m%d-%H%M%S")
-                (PARCEL_BAK / f"parcel_id-{stamp}.png.bin").write_bytes(PARCEL_ID.read_bytes())
-                for p in sorted(PARCEL_BAK.glob("parcel_id-*.png.bin"))[:-30]:
-                    p.unlink(missing_ok=True)
-
-                out = np.zeros((h, w, 2), dtype=np.uint8)
-                out[:, :, 0] = (ids & 0xFF).astype(np.uint8)
-                out[:, :, 1] = (ids >> 8).astype(np.uint8)
-                buf = io.BytesIO()
-                Image.fromarray(out, "LA").save(buf, format="PNG", optimize=True)
-                raw = buf.getvalue()
-
-                mode = None
-                try:
-                    with open(PARCEL_ID, "r+b") as fh:
-                        fh.seek(0); fh.write(raw); fh.truncate(); fh.flush(); os.fsync(fh.fileno())
-                    mode = "inplace"
-                except OSError:
-                    tmp = PARCEL_ID.with_suffix(PARCEL_ID.suffix + ".tmp")
-                    tmp.write_bytes(raw)
-                    for _ in range(60):
-                        try:
-                            os.replace(tmp, PARCEL_ID); mode = "replace"; break
-                        except OSError:
-                            time.sleep(0.25)
-                    if mode is None:
-                        return self._json({"error": "文件被占用", "retry": True}, 409)
-
-                with Image.open(PARCEL_ID) as img:
-                    back = np.array(img)
-                bids = back[:, :, 0].astype(np.uint16) | (back[:, :, 1].astype(np.uint16) << 8)
-                bad = [c for c in checked if int(bids[c[1], c[0]]) != c[2]]
-                if bad:
-                    return self._json({"error": f"落盘校验失败：{len(bad)} 像素不对", "retry": True}, 500)
-                return self._json({"ok": True, "applied": applied, "mode": mode, "verified": True})
+                payload, code = save_parcel_pixels(edits)
+                return self._json(payload, code)
             except Exception as e:
                 return self._json({"error": str(e), "retry": True}, 500)
         if self.path.startswith("/api/parcel/rebake"):
@@ -847,27 +866,30 @@ class Handler(SimpleHTTPRequestHandler):
                 import io
                 import numpy as np
                 from PIL import Image
-                with Image.open(PARCEL_ID) as img:
-                    arr = np.array(img)
-                ids = arr[:, :, 0].astype(np.uint16) | (arr[:, :, 1].astype(np.uint16) << 8)
-                hit = ids == vid
-                count = int(hit.sum())
-                drops = {"name": False, "owner": False}
+                with _parcel_lock:
+                    with Image.open(PARCEL_ID) as img:
+                        arr = np.array(img)
+                    ids = arr[:, :, 0].astype(np.uint16) | (arr[:, :, 1].astype(np.uint16) << 8)
+                    hit = ids == vid
+                    count = int(hit.sum())
+                    drops = {"name": False, "owner": False}
+                    if count:
+                        ids[hit] = 0
+                        PARCEL_BAK.mkdir(parents=True, exist_ok=True)
+                        stamp = time.strftime("%Y%m%d-%H%M%S")
+                        (PARCEL_BAK / f"parcel_id-{stamp}.png.bin").write_bytes(PARCEL_ID.read_bytes())
+                        out = np.zeros(ids.shape + (2,), dtype=np.uint8)
+                        out[:, :, 0] = (ids & 0xFF).astype(np.uint8)
+                        out[:, :, 1] = (ids >> 8).astype(np.uint8)
+                        buf = io.BytesIO()
+                        Image.fromarray(out, "LA").save(buf, format="PNG")
+                        with open(PARCEL_ID, "r+b") as fh:
+                            fh.seek(0); fh.write(buf.getvalue()); fh.truncate()
+                            fh.flush(); os.fsync(fh.fileno())
+                # 地块没了，名字/归属行也删掉：否则以后同一个号被重用时
+                # 会静默继承旧名字和旧归属，归属表里也会攒下幽灵行
+                # （放在锁外：它只碰 csv，不碰像素图）
                 if count:
-                    ids[hit] = 0
-                    PARCEL_BAK.mkdir(parents=True, exist_ok=True)
-                    stamp = time.strftime("%Y%m%d-%H%M%S")
-                    (PARCEL_BAK / f"parcel_id-{stamp}.png.bin").write_bytes(PARCEL_ID.read_bytes())
-                    out = np.zeros(ids.shape + (2,), dtype=np.uint8)
-                    out[:, :, 0] = (ids & 0xFF).astype(np.uint8)
-                    out[:, :, 1] = (ids >> 8).astype(np.uint8)
-                    buf = io.BytesIO()
-                    Image.fromarray(out, "LA").save(buf, format="PNG", optimize=True)
-                    with open(PARCEL_ID, "r+b") as fh:
-                        fh.seek(0); fh.write(buf.getvalue()); fh.truncate()
-                        fh.flush(); os.fsync(fh.fileno())
-                    # 地块没了，名字/归属行也删掉：否则以后同一个号被重用时
-                    # 会静默继承旧名字和旧归属，归属表里也会攒下幽灵行
                     drops = drop_parcel_rows(vid)
                 return self._json({"ok": True, "cleared": count, "dropped": drops})
             except Exception as e:

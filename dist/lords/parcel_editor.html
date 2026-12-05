@@ -431,20 +431,34 @@ function clearMirror(){
   try{localStorage.removeItem('parcel.pending');}catch(_){}
 }
 
+// 一次存盘要 ~2 s（服务端整图解码 + 重编码）。这 2 s 里用户还在画：
+// 以前的写法是"成功就 edits.clear()"，会把没发出去的新像素一起清掉（静默丢）。
+// 现在只清"发出去、而且之后没被改过"的那些，剩下的接着存。
+let saveAgain=false;
 async function save(force){
   if(!edits.size) return;
-  if(saveState==='saving'&&!force) return;
+  if(saveState==='saving'){ if(force) saveAgain=true; return; }   // 绝不并发写同一张图
   clearTimeout(saveTimer);
-  const arr=[...edits.entries()].map(([i,v])=>[i%W,Math.floor(i/W),v]);
-  const undo=batch.map(([x,y,old])=>[x,y,old]);
+  const snap=[...edits.entries()];                    // 这一刻发出去的这批
+  const arr=snap.map(([i,v])=>[i%W,Math.floor(i/W),v]);
+  const sentBatch=batch.splice(0);                    // 这批的撤销数据；之后新画的留在 batch 里
+  const undo=sentBatch.map(([x,y,old])=>[x,y,old]);
   saveState='saving'; drawStatus();
   try{
     const r=await fetch('/api/parcel/save',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({edits:arr})});
     const j=await r.json().catch(()=>({error:'HTTP '+r.status}));
     if(!r.ok||j.error||j.ok!==true) throw new Error(j.error||('HTTP '+r.status));
-    edits.clear(); batch.length=0; lastBatch=undo; clearMirror();
+    for(const [i,v] of snap) if(edits.get(i)===v) edits.delete(i);
+    if(sentBatch.length) lastBatch=undo;
     lastSaved=new Date().toLocaleTimeString(); saveState='saved'; saveRetry=0;
+    if(edits.size){
+      // 存盘期间又画了：别清镜像，过 1.2 s 接着存
+      clearTimeout(pending); pending=setTimeout(()=>save(false),1200);
+    }else{
+      clearMirror();
+      if(saveAgain){ saveAgain=false; clearTimeout(pending); pending=setTimeout(()=>save(false),200); }
+    }
   }catch(err){
     saveState='retrying'; saveRetry++;
     saveTimer=setTimeout(()=>save(true), Math.min(15000, 800*Math.pow(1.7,Math.min(saveRetry,6))));

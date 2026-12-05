@@ -374,19 +374,28 @@ def main() -> int:
     w, h = RES, round(canvas[1] * RES / canvas[0])
     s = RES / canvas[0]
 
-    legacy = np.asarray(Image.open(io.BytesIO(LEGACY_ID.read_bytes())))
-    if legacy.shape != (h, w):
-        legacy = np.asarray(Image.fromarray(legacy).resize((w, h), Image.Resampling.NEAREST))
-    meta = json.loads(LEGACY_META.read_text(encoding="utf-8"))
-    meta_index = dict(meta["nation_index"])      # 旧 289 面的编号；其中 20 个是旧编辑器的自动 id，已失效
     nations = json.loads(NATIONS.read_text(encoding="utf-8"))["nations"]
     # 现行国号 → 索引：按 nations.json 的顺序 1..N。前 9 个（鲁齐鲁魏韩赵秦越楚）
     # 与旧编号一致，其余接在后面，所以老存档的颜色不会跳。
     index_of = {n["id"]: i + 1 for i, n in enumerate(nations)}
 
-    # 有权威表就以它为准（控制台写的就是它）；否则退回旧 289 面回填
+    # 有权威表就以它为准（控制台写的就是它）；否则才退回旧 289 面回填。
+    # 旧矢量工程（ZhanGuo.Game）已经删了，legacy 只作为"拿旧数据的人"的退路，
+    # 不能在任何情况下先读它 —— 否则主路径明明有表也会在开头就 FileNotFoundError。
     if AUTHORITATIVE.exists():
         return from_authoritative(all_claims, index_of, nations)
+
+    if not LEGACY_ID.exists() or not LEGACY_META.exists():
+        print("既没有 data/map/parcel_owners.csv，也没有旧 289 面的 legacy 数据")
+        print("（工程/src/ZhanGuo.Game 已在 2026-12-05 瘦身时删除）")
+        print("→ 先在地块归属控制台里分配，生成 parcel_owners.csv")
+        return 2
+
+    legacy = np.asarray(Image.open(io.BytesIO(LEGACY_ID.read_bytes())))
+    if legacy.shape != (h, w):
+        legacy = np.asarray(Image.fromarray(legacy).resize((w, h), Image.Resampling.NEAREST))
+    meta = json.loads(LEGACY_META.read_text(encoding="utf-8"))
+    meta_index = dict(meta["nation_index"])      # 旧 289 面的编号；其中 20 个是旧编辑器的自动 id，已失效
 
     by_index = {meta_index[n["id"]]: n for n in nations if n["id"] in meta_index}
     if len(by_index) != len(nations):

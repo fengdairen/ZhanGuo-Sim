@@ -682,6 +682,7 @@ public partial class MapView : Control
     private readonly MapVectorLayer _vectors;
     private readonly MapCoastLayer _coastLayer;
     private readonly Sprite2D _borders;
+    private MapBorderPathLayer? _borderPaths;
     private readonly ShaderMaterial _borderMat;
     private readonly MapCityLayer _cities;
     private readonly MapFrameLayer _frame;
@@ -983,6 +984,10 @@ public partial class MapView : Control
         // 边界放在水系之下：河湖压在界线上，不会出现"界线把河盖没"
         _vectors.MoveChild(_borders, 0);
 
+        // 国界折线层：放大时用平滑折线（像素仍是真相，折线是渲染缓存）
+        _borderPaths = new MapBorderPathLayer { Data = _data, Visible = false };
+        _vectors.AddChild(_borderPaths);
+
         // 河流必须在边界**之后**挂：边界是完整的一层（河沿线也不许挖洞），
         // 河流只是盖在它上面的新图层。之前靠 shader 把水体像素 discard 掉，
         // 一关河流就露出缺口 —— 地块边界不该因为水系而变形。
@@ -1237,12 +1242,20 @@ public partial class MapView : Control
         var innerVis = Gate(0.32f, 0.78f, _zoom);   // 远看：地块线彻底不画
         // 推近到 0.95x 以上改由矢量层画（shader 线跟着位图阶梯走，放大会露齿）
         _borderMat.SetShaderParameter("internal_vis", _showInternal ? innerVis : 0f);
-        _borderMat.SetShaderParameter("national_vis", 1.0f);
         _borderMat.SetShaderParameter("national_wide", 1f);
         _borderMat.SetShaderParameter("internal_width_px",
             UseDistBorders ? Mathf.Lerp(0.85f, 1.0f, lod) : Mathf.Lerp(0.8f, 1.6f, lod));
-        _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride
-            : (UseDistBorders ? Mathf.Lerp(1.35f, 3.0f, lod) : Mathf.Lerp(2.2f, 2.8f, lod)));
+        var nationalW = _widthOverride > 0f ? _widthOverride
+            : (UseDistBorders ? Mathf.Lerp(1.35f, 3.0f, lod) : Mathf.Lerp(2.2f, 2.8f, lod));
+        _borderMat.SetShaderParameter("width_px", nationalW);
+        // 0.9× 以上国界交给折线层（平滑、不沿像素台阶）；更远处仍用 shader 的国界（带淡晕更耐看）
+        var useBorderPaths = _zoom > 0.9f && _borderPaths != null && _borderPaths.Data.BorderRings.Count > 0;
+        _borderMat.SetShaderParameter("national_vis", useBorderPaths ? 0f : 1f);
+        if (_borderPaths != null)
+        {
+            _borderPaths.Visible = useBorderPaths;
+            if (useBorderPaths) _borderPaths.SetZoom(_zoom, nationalW);
+        }
 
         if (_hatch != null)
         {

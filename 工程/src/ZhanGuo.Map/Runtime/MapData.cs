@@ -191,6 +191,10 @@ public sealed class MapData
     /// <summary>地块轮廓（parcel_rings.json）。</summary>
     public List<ParcelShape> ParcelShapes { get; } = new();
 
+    /// <summary>国界折线缓存（bake_border_paths.py 从像素提出来、平滑过）。像素仍是真相，这只是渲染用。</summary>
+    public sealed record BorderRing(int Nation, Vector2[] Points);
+    public List<BorderRing> BorderRings { get; } = new();
+
     /// <summary>河流：从 water_id 的像素链抽出的平滑折线（bake_river_paths.py）。
     /// 画成带状网格，不再走距离场 —— 距离场只能表达"离骨架多远"，骨架的像素台阶会变成折角。</summary>
     public List<RiverPath> RiverPaths { get; } = new();
@@ -222,6 +226,34 @@ public sealed class MapData
         Factions.AddRange(FactionList);
         ParcelShapes.AddRange(parcelShapes);
         Meta.TexelWorld = meta.Canvas.X / meta.IdSize.X;
+        LoadBorderRings();
+    }
+
+    private void LoadBorderRings()
+    {
+        const string path = "res://assets/map/border_paths.json";
+        if (!Godot.FileAccess.FileExists(path)) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(ReadText(path));
+            if (!doc.RootElement.TryGetProperty("nations", out var nations)) return;
+            foreach (var n in nations.EnumerateArray())
+            {
+                var id = n.GetProperty("id").GetInt32();
+                if (!n.TryGetProperty("rings", out var rings)) continue;
+                foreach (var ring in rings.EnumerateArray())
+                {
+                    var pts = new List<Vector2>();
+                    foreach (var p in ring.EnumerateArray())
+                        pts.Add(new Vector2(p[0].GetSingle(), p[1].GetSingle()));
+                    if (pts.Count >= 3) BorderRings.Add(new BorderRing(id, pts.ToArray()));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            GD.PushWarning($"border_paths.json 读取失败：{ex.Message}");
+        }
     }
 
     public static MapData Load()

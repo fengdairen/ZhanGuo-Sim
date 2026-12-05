@@ -247,6 +247,7 @@ BAKE_STATE = {"running": False, "started": 0.0, "rc": None, "log": "", "name": "
 BAKE_SCRIPTS = {
     "dist": "bake_parcel_dist.py",
     "owners": "derive_parcel_owners.py",
+    "borderpaths": "bake_border_paths.py",
     "terrain": "bake_terrain_hatch.py",
     "surface": "bake_surface_class.py",
     "parts": "bake_nation_parts.py",

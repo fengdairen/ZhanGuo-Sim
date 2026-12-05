@@ -126,8 +126,9 @@
 
 <script>
 const cv=document.getElementById('cv'), ctx=cv.getContext('2d',{alpha:false});
-const W_CANVAS=9101, H_CANVAS=8509;
 let W=0,H=0, ids=null, water=null, names=new Map(), kinds=new Map(), terrains=new Map(), settlements=new Map(), LUT=new Uint32Array(4096);
+// 每号像素数：建图时数一遍，之后跟着编辑自增自减，不再每次点选全图扫 62.7M
+let counts=new Uint32Array(1531), maxId=0;
 const fullName = id => (names.get(id)||'') + (kinds.get(id)||'');
 const view={scale:0.1,tx:0,ty:0};
 let tool='pencil', curId=1, selected=null, brushSize=8;
@@ -155,8 +156,10 @@ function buildLUT(){
 
 function resize(){cv.width=innerWidth;cv.height=innerHeight;draw();}
 function fitAll(){
-  view.scale=Math.min(cv.width/W_CANVAS, cv.height/H_CANVAS)*0.96;
-  view.tx=(cv.width-W_CANVAS*view.scale)/2; view.ty=(cv.height-H_CANVAS*view.scale)/2;
+  if(!W||!H) return;
+  // 画的是栅格本身，就按栅格尺寸装（9101×8509 是城邑的画布坐标，不是这张图）
+  view.scale=Math.min(cv.width/W, cv.height/H)*0.96;
+  view.tx=(cv.width-W*view.scale)/2; view.ty=(cv.height-H*view.scale)/2;
   draw();
 }
 function screenToWorld(sx,sy){return [(sx-view.tx)/view.scale,(sy-view.ty)/view.scale];}
@@ -170,22 +173,36 @@ function draw(){
   const vw=cv.width,vh=cv.height,s=view.scale;
   const img=ctx.createImageData(vw,vh), buf=new Uint32Array(img.data.buffer);
   const paper=LUT[0];
+  // 地块沿：只在推近时算。远看一个地块像素比屏幕像素还小，会变成噪点。
+  const rimOn = s>=0.75;
   for(let sy=0;sy<vh;sy++){
     const wy=(sy-view.ty)/s, base=sy*vw;
     if(wy<0||wy>=H){ buf.fill(paper,base,base+vw); continue; }
-    const row=(wy|0)*W;
+    const y=wy|0, row=y*W;
+    const hasUp=y>0, hasDown=y+1<H;
     for(let sx=0;sx<vw;sx++){
       const wx=(sx-view.tx)/s;
       if(wx<0||wx>=W){ buf[base+sx]=paper; continue; }
-      const i=row+(wx|0);
+      const x=wx|0, i=row+x;
       const v=ids[i];
-      if(selected!==null && v===selected){
-        const c=LUT[v]||0;
-        const r=Math.min(255,(c&255)+70), g=Math.min(255,((c>>8)&255)+70), b=Math.min(255,((c>>16)&255)+70);
-        buf[base+sx]=(255<<24)|(b<<16)|(g<<8)|r;
-      } else {
-        buf[base+sx]=LUT[v];
+      let c=LUT[v]||0;
+      // 每个地块由外向内**一个地块像素**：边界那一格按它自己的颜色压暗 20%。
+      // 不描黑边、不画外圈 —— 改 1–2 个边界像素时仍然看得清改成了什么颜色。
+      if(rimOn && v){
+        const l = x>0 ? ids[i-1] : 0;
+        const r = x+1<W ? ids[i+1] : 0;
+        const u = hasUp ? ids[i-W] : 0;
+        const d = hasDown ? ids[i+W] : 0;
+        if(l!==v||r!==v||u!==v||d!==v){
+          const rr=c&255, gg=(c>>8)&255, bb=(c>>16)&255;
+          c=(255<<24)|(((bb*205)>>8)<<16)|(((gg*205)>>8)<<8)|((rr*205)>>8);
+        }
       }
+      if(selected!==null && v===selected){
+        const rr=Math.min(255,(c&255)+70), gg=Math.min(255,((c>>8)&255)+70), bb=Math.min(255,((c>>16)&255)+70);
+        c=(255<<24)|(bb<<16)|(gg<<8)|rr;
+      }
+      buf[base+sx]=c;
       if(water && s>=1.5){
         const wv=water[i];
         if(wv) buf[base+sx]= wv<=182 ? 0xff8a5a2f : (wv<=213 ? 0xffd0a070 : 0xff6a6a6a);
@@ -257,10 +274,23 @@ function syncPanel(){
     ? `已选中 p${String(selected).padStart(4,'0')} · ${countPixels(selected)} 像素`
     : '（用「选择」工具点一个地块）';
 }
-function countPixels(id){
-  let n=0; for(let i=0;i<ids.length;i++) if(ids[i]===id) n++;
-  return n;
+// 每号像素数：建图时数一遍（约 0.1 s），之后跟着每一次编辑自增自减。
+// 以前每次点选都全图扫 62.7M 像素（130 ms/次，选择工具一次点击要扫两遍）。
+function indexPixels(){
+  counts=new Uint32Array(1531); maxId=0;
+  const c=counts, a=ids;
+  for(let i=0;i<a.length;i++){
+    const v=a[i];
+    if(v<1531) c[v]++;
+    if(v>maxId && v<1500) maxId=v;
+  }
 }
+function bumpCount(old,v){
+  if(old<1531) counts[old]--;
+  if(v<1531) counts[v]++;
+  if(v>maxId && v>0 && v<1500) maxId=v;
+}
+function countPixels(id){ return id<1531 ? (counts[id]|0) : 0; }
 
 function stampSize(){ return tool==='pencil' ? 1 : brushSize; }
 
@@ -313,11 +343,21 @@ function setPixel(x,y,v){
   if(x<0||y<0||x>=W||y>=H) return;
   const i=y*W+x, old=ids[i];
   if(old===v) return;
-  ids[i]=v; edits.set(i,v); batch.push([x,y,old,v]); mirror(); scheduleSave();
+  ids[i]=v; bumpCount(old,v); edits.set(i,v); batch.push([x,y,old,v]); mirror(); scheduleSave();
 }
 function scheduleSave(){clearTimeout(pending);pending=setTimeout(()=>save(false),1200);drawStatus();}
-function mirror(){try{localStorage.setItem('parcel.pending',JSON.stringify([...edits.entries()]));}catch(_){}}
-function clearMirror(){try{localStorage.removeItem('parcel.pending');}catch(_){}}
+// 未存盘像素的本地镜像：300 ms 内最多序列化一次。
+// 以前每个像素都 JSON.stringify 整张表 —— 填一块 2.9 万像素的地块要卡 40 s。
+let mirrorTimer=null;
+function mirror(){
+  if(mirrorTimer) return;
+  mirrorTimer=setTimeout(()=>{mirrorTimer=null;flushMirror();},300);
+}
+function flushMirror(){try{localStorage.setItem('parcel.pending',JSON.stringify([...edits.entries()]));}catch(_){}}
+function clearMirror(){
+  clearTimeout(mirrorTimer); mirrorTimer=null;
+  try{localStorage.removeItem('parcel.pending');}catch(_){}
+}
 
 async function save(force){
   if(!edits.size) return;
@@ -347,14 +387,14 @@ async function undoLast(){
       body:JSON.stringify({edits:lastBatch})});
     const j=await r.json();
     if(!r.ok||j.error) throw new Error(j.error||'');
-    for(const [x,y,v] of lastBatch) ids[y*W+x]=v;
+    for(const [x,y,v] of lastBatch){const p=y*W+x; const old=ids[p]; if(old!==v){ids[p]=v; bumpCount(old,v);}}
     toast('已撤销上一批（'+lastBatch.length+' 像素）'); lastBatch=null; draw();
   }catch(e){toast('撤销失败：'+e.message);}
 }
 
 async function newParcel(){
-  let max=0; for(let i=0;i<ids.length;i++){const v=ids[i]; if(v<1500&&v>max) max=v;}
-  const next=max+1;
+  while(maxId>0 && countPixels(maxId)===0) maxId--;   // 被清空过的最高号让出来，不浪费
+  const next=maxId+1;
   if(next>=1500){toast('地块号用完了（上限 1499）');return;}
   setCur(next); toast('新地块 p'+String(next).padStart(4,'0')+'，开始画吧');
 }
@@ -368,8 +408,10 @@ async function clearCurrent(){
     const j=await r.json();
     if(!r.ok||j.error) throw new Error(j.error||'');
     for(let i=0;i<ids.length;i++) if(ids[i]===curId) ids[i]=0;
+    if(curId<1531) counts[curId]=0;
     edits.clear(); batch.length=0; clearMirror();
-    toast(`已清空 ${j.cleared} 像素`); draw();
+    const dp=j.dropped||{};
+    toast(`已清空 ${j.cleared} 像素`+(dp.name||dp.owner?'，名字/归属行已一并删除':'')); draw();
   }catch(e){toast('清空失败：'+e.message);}
 }
 
@@ -657,6 +699,7 @@ async function boot(){
       toast(`恢复了上次未保存的 ${pend.length} 个像素，正在补存…`); scheduleSave(); }
   }catch(_){}
 
+  indexPixels();          // 数一遍：放在恢复未存像素之后，计数才和 ids 对得上
   buildLUT(); resize(); fitAll();
   quick=[]; renderQuick(); syncPanel();
   toast(`已载入 ${W}×${H} · ${names.size} 个地块（1–9 快选，V 选择）`);

@@ -556,10 +556,12 @@ public partial class MapView : Control
             if (n <= 0) return vec3(0.0);
             return texture(palette, vec2((float(n) + 0.5) / 256.0, 0.5)).rgb;
         }
-        // 国界色 = 两侧国色各半再压暗（P 社：颜色由归属算，不烘纹理）
+        // 国界色 = 两侧国色的混合，再往墨色收 72%（P 社：颜色由归属算，不烘纹理）。
+        // 只"各半再压暗"会和填色几乎同色，近看等于没画（2026-12-05 用户反馈"看不见国界"）；
+        // 往墨色收之后任何浅色填上都读得出来，还留一点归属色相。
         vec3 border_color_for(int n0, int n1) {
             if (n0 <= 0 || n1 <= 0) return border_color;
-            vec3 c = mix(nat_color(n0), nat_color(n1), 0.5) * 0.72;
+            vec3 c = mix(mix(nat_color(n0), nat_color(n1), 0.5), border_color, 0.85) * 0.88;
             if (c.r + c.g + c.b < 0.04) return border_color;
             return c;
         }
@@ -624,7 +626,7 @@ public partial class MapView : Control
                     float halo_amt = smoothstep(0.55, 0.18, zoom) * 0.34;   // 只在拉远时加晕
                     halo = (1.0 - smoothstep(wide - aa * 2.0, wide + aa * 2.0, d)) * halo_amt;
                 }
-                float a_core = core * (national ? 0.92 : internal_alpha);
+                float a_core = core * (national ? 0.98 : internal_alpha);
                 alpha = max(a_core, halo) * (national ? national_vis : internal_vis);
                 col = national ? border_color_for(n0, n1) : border_color;
                 // 高亮区内部的地块细线不画：选中的国/势力整体看是一块
@@ -1240,7 +1242,7 @@ public partial class MapView : Control
         _borderMat.SetShaderParameter("internal_width_px",
             UseDistBorders ? Mathf.Lerp(0.85f, 1.0f, lod) : Mathf.Lerp(0.8f, 1.6f, lod));
         _borderMat.SetShaderParameter("width_px", _widthOverride > 0f ? _widthOverride
-            : (UseDistBorders ? Mathf.Lerp(1.35f, 2.5f, lod) : Mathf.Lerp(2.2f, 2.8f, lod)));
+            : (UseDistBorders ? Mathf.Lerp(1.35f, 3.0f, lod) : Mathf.Lerp(2.2f, 2.8f, lod)));
 
         if (_hatch != null)
         {

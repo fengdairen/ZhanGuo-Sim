@@ -35,7 +35,9 @@ from PIL import Image
 REPO = Path(__file__).resolve().parents[3]
 ASSETS = REPO / "工程" / "src/ZhanGuo.Map/assets/map"
 OUT_VISUAL = REPO / "dist/map-parcels"
-GATE_DIR = REPO / "工程/v1122/03-门禁/reports"
+# 门禁报告以前写到 工程/v1122/03-门禁/reports（旧目录，2026-12-05 瘦身时已删）。
+# 现在跟预览图放一起，dist/map-parcels 是 ignored 的。
+GATE_DIR = OUT_VISUAL
 
 MAX_D_DEFAULT = 32.0
 
@@ -63,6 +65,8 @@ def main() -> int:
                          "默认关：地块几何已以 parcel_id_8192 为准，读矢量只会在编辑后给旧边界'描边'。")
     ap.add_argument("--river-band", action="store_true",
                     help="把河道带的距离场饱和（河附近不画地块阴影）。默认关，观感与原实现一致。")
+    ap.add_argument("--width", type=int, default=4096,
+                    help="输出距离场宽度（默认 4096；距离单位按该宽度的 texel 重新编码。8192 是旧口径）")
     args = ap.parse_args()
     MAX_D = np.float32(args.max_d)
 
@@ -179,10 +183,21 @@ def main() -> int:
 
     # ---- 产物 ----
     ASSETS.mkdir(parents=True, exist_ok=True)
-    dist_raw = png_bytes(Image.fromarray(enc, "L"))
-    (ASSETS / "parcel_dist_8192.png.bin").write_bytes(dist_raw)
-    print(f"parcel_dist png={len(dist_raw)/1e6:.2f} MB  {time.time()-t0:.1f}s")
-    del enc
+    # 2026-12-05：默认输出 4096（显存 1/4）。d 是 8192 口径的 texel，先解成世界 px 再按新
+    # texel 重新编码，否则距离会翻倍。shader 用 dist_texel（canvas.x / 图宽）解码。
+    ow = args.width
+    oh = round(H * ow / W)
+    if (ow, oh) != (W, H):
+        d4 = np.asarray(Image.fromarray(np.asarray(d, dtype=np.float32), mode="F")
+                        .resize((ow, oh), Image.BILINEAR)) * (ow / W)
+        enc_out = np.rint(255.0 * np.sqrt(np.minimum(d4, MAX_D) / MAX_D)).astype(np.uint8)
+        print(f"dist 降采样 {W}x{H} → {ow}x{oh}（世界 px 重编码）")
+    else:
+        enc_out = enc
+    dist_raw = png_bytes(Image.fromarray(enc_out, "L"))
+    (ASSETS / f"parcel_dist_{ow}.png.bin").write_bytes(dist_raw)
+    print(f"parcel_dist_{ow} png={len(dist_raw)/1e6:.2f} MB  {time.time()-t0:.1f}s")
+    del enc, enc_out
 
     # 拾取图：1/4 最近邻
     ids_img = Image.open(io.BytesIO(raw))
@@ -191,15 +206,21 @@ def main() -> int:
     (ASSETS / "parcel_pick_2048.png.bin").write_bytes(pick_raw)
     print(f"parcel_pick {pick.size[0]}x{pick.size[1]}  png={len(pick_raw)/1e6:.2f} MB")
 
-    n_claims = len(json.loads((REPO / "data/map/borders.json").read_text(encoding="utf-8"))["claims"])
+    # 地块数从 parcel_names.csv 数（borders.json 已于 2026-12-05 删除）
+    n_claims = 0
+    names_csv = REPO / "data/map/parcel_names.csv"
+    if names_csv.exists():
+        import csv as _csv
+        with names_csv.open(encoding="utf-8-sig", newline="") as fh:
+            n_claims = sum(1 for _ in _csv.DictReader(fh))
     meta = {
         "canvas": [9101, 8509],
         "id_size": [W, H],
-        "dist_size": [W, H],
+        "dist_size": [ow, oh],
         "pick_size": [pick.size[0], pick.size[1]],
         "parcels": n_claims,
         "max_dist_texels": float(MAX_D),
-        "encode": "v = round(255*sqrt(min(d,32)/32))",
+        "encode": "v = round(255*sqrt(min(d,32)/32))，d 单位=输出图的 texel",
         "generatedAt": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }
     (ASSETS / "parcel_meta.txt").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")

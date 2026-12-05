@@ -146,6 +146,18 @@ def main() -> int:
 
     Image.fromarray(mask, mode="L").save(ASSETS / f"sea_mask_{w}.png.bin", format="PNG", optimize=True)
     Image.fromarray(full, mode="L").save(ASSETS / f"coast_dist_{w}.png.bin", format="PNG", optimize=True)
+
+    # 水号图也出一张低分辨率的：shader 只用它判"是不是湖/水"，不读河号。
+    # 用 2×2 取最大（湖/海岸优先级高于河号，且不会把 1 px 的河抹掉）。
+    wid = np.asarray(Image.open(ASSETS / "water_id_8192.png.bin"), dtype=np.uint8)
+    hh, ww = wid.shape
+    if (out_w, out_h) != (ww, hh):
+        ph, pw = hh % 2, ww % 2
+        if ph or pw:
+            wid = np.pad(wid, ((0, ph), (0, pw)), mode="edge")
+        wid4 = wid.reshape(wid.shape[0] // 2, 2, wid.shape[1] // 2, 2).max(axis=(1, 3))
+        Image.fromarray(wid4, mode="L").save(ASSETS / f"water_id_{out_w}.png.bin", format="PNG", optimize=True)
+        print(f"→ assets/map/water_id_{out_w}.png.bin  {wid4.shape[1]}x{wid4.shape[0]}")
     for n in (f"sea_mask_{w}.png.bin", f"coast_dist_{w}.png.bin"):
         print(f"→ assets/map/{n}  {(ASSETS / n).stat().st_size/1048576:.2f} MB")
     print(f"{time.time()-t0:.1f}s")

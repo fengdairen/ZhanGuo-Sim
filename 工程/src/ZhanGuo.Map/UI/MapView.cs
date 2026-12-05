@@ -50,6 +50,7 @@ public partial class MapView : Control
         uniform int selected_faction = 0;  // 地方势力：当前选中的势力 index（0 = 无）
         uniform vec2 map_size = vec2(8192.0, 7659.0);
         uniform float texel_world = 1.1109;
+        uniform float dist_texel = 1.1109;
         uniform float fill_alpha = 0.12;
         uniform float flat_fill = 0.0;
         uniform float shade_strength = 0.55;
@@ -114,7 +115,7 @@ public partial class MapView : Control
 
             // 内侧渐变：复用同一张地块边界距离场（地块不随易主变，这张图永远不用重烘）
             float r = texture(parcel_dist, UV).r;
-            float d = 32.0 * r * r * texel_world;
+            float d = 32.0 * r * r * dist_texel;
             float inner = 1.0 - clamp(d / max(shade_width, 0.5), 0.0, 1.0);
 
             int pc = parcel_at(UV);
@@ -163,6 +164,7 @@ public partial class MapView : Control
         uniform sampler2D faction_owners : filter_nearest, repeat_disable;
         uniform vec2 map_size = vec2(8192.0, 7659.0);
         uniform float texel_world = 1.111;
+        uniform float dist_texel = 1.111;
         uniform float zoom = 1.0;
         uniform float width_px = 1.5;
         uniform vec3 color = vec3(0.28, 0.22, 0.16);
@@ -220,7 +222,7 @@ public partial class MapView : Control
 
         void fragment() {
             float r = texture(parcel_dist, UV).r;
-            float d = 32.0 * r * r * texel_world;
+            float d = 32.0 * r * r * dist_texel;
             vec2 px = 1.0 / map_size;
             int p0 = pid_at(UV);
             int p1 = find_neighbor(UV, p0);
@@ -260,6 +262,7 @@ public partial class MapView : Control
         uniform sampler2D water_id : filter_nearest, repeat_disable;
         uniform vec2 map_size = vec2(8192.0, 7659.0);
         uniform float texel_world = 1.111;
+        uniform float dist_texel = 1.111;
         uniform float zoom = 1.0;
         uniform int hl_mode = 0;       // 1=国 2=地方势力 3=地块
         uniform int hl_id = 0;
@@ -326,7 +329,7 @@ public partial class MapView : Control
             float band = min(band_px / max(zoom, 0.02), 30.0 * texel_world);
             // 先便宜地排掉"离任何地块界都超过带宽"的像素：这些像素必然不在区域边界带里
             float r = texture(parcel_dist, UV).r;
-            float d_edge = 32.0 * r * r * texel_world;
+            float d_edge = 32.0 * r * r * dist_texel;
             if (d_edge > band + texel_world) discard;
 
             vec2 px = 1.0 / map_size;
@@ -433,6 +436,7 @@ public partial class MapView : Control
         uniform sampler2D river_taper : filter_linear, repeat_disable;
         uniform sampler2D river_cap : filter_nearest, repeat_disable;
         uniform float texel_world = 1.111;
+        uniform float dist_texel = 1.111;
         uniform float zoom = 1.0;
         uniform vec3 fill_color = vec3(0.243, 0.486, 0.651);
         uniform float alpha = 0.95;
@@ -447,7 +451,7 @@ public partial class MapView : Control
             // 屏幕最细 1.1 px（拉远也要看得见），但尖端跟着 taper 一起收掉
             halfw = max(halfw, (0.55 / zoom) * smoothstep(0.02, 0.25, taper));
             float e = texture(river_dist, UV).r;
-            float d = e * e * 32.0 * texel_world;                  // 世界 px
+            float d = e * e * 32.0 * dist_texel;                  // 世界 px
             float aa = max(0.7 / zoom, texel_world * 0.7);
             float a = 1.0 - smoothstep(halfw - aa, halfw + aa, d);
             a *= smoothstep(0.0, 0.12, taper);                     // 尖端整体淡出，别留一个点
@@ -465,6 +469,7 @@ public partial class MapView : Control
         uniform sampler2D water_id : filter_nearest, repeat_disable;
         uniform sampler2D lake_dist : filter_linear, repeat_disable;
         uniform float texel_world = 1.111;
+        uniform float dist_texel = 1.111;
         uniform float zoom = 1.0;
         uniform vec3 fill_color = vec3(0.557, 0.765, 0.847);   // #8ec3d8
         uniform vec3 edge_color = vec3(0.243, 0.486, 0.651);   // #3e7ca6
@@ -477,13 +482,14 @@ public partial class MapView : Control
             float wid = texture(water_id, UV).r * 255.0;
             float inside = (wid > lake_lo - 0.5 && wid < lake_hi + 0.5) ? 1.0 : 0.0;
             float e = texture(lake_dist, UV).r;
-            float d = e * e * 32.0 * texel_world;               // 世界 px，到湖岸
+            float d = e * e * 32.0 * dist_texel;               // 世界 px，到湖岸
             float sd = inside > 0.5 ? d : -d;                   // 正 = 湖内
             float halfw = max(stroke_px * 0.5, 0.55 / zoom);   // 世界上 px；屏幕上最细约 1.1 px
             float aa = max(0.5 / zoom, texel_world * 0.75);     // 约半个 texel 的柔化
             float body = smoothstep(-aa, aa, sd + halfw);       // 整体外扩半个描边
             if (body <= 0.002) discard;
-            float stroke = 1.0 - smoothstep(halfw - aa, halfw + aa, sd + halfw);
+            // 描边画在**湖内侧**（sd 0→halfw）：不依赖国界层，parcel_dist 换分辨率也不会把湖圈弄丢
+            float stroke = 1.0 - smoothstep(halfw * 0.35, halfw, max(sd, 0.0));
             vec3 col = mix(fill_color, edge_color, stroke);
             COLOR = vec4(col, alpha * body);
         }
@@ -505,6 +511,7 @@ public partial class MapView : Control
         uniform sampler2D water_id : filter_nearest, repeat_disable;
         uniform vec2 map_size = vec2(8192.0, 7659.0);
         uniform float texel_world = 1.1109;
+        uniform float dist_texel = 1.1109;
         uniform float zoom = 1.0;
         uniform float dist_borders = 0.0;
         uniform int hl_mode = 0;   // 1=国 2=势力 3=地块（高亮区内不画细线）
@@ -584,7 +591,7 @@ public partial class MapView : Control
             if (dist_borders > 0.5) {
                 // P 社式：距最近地块边界的距离（世界 px），线宽按屏幕像素
                 float r = texture(parcel_dist, UV).r;
-                float d = 32.0 * r * r * texel_world;
+                float d = 32.0 * r * r * dist_texel;
                 if (beyond_probe(d)) { discard; }
                 vec2 px = 1.0 / map_size;
                 int p0 = pid_at(UV);
@@ -828,6 +835,7 @@ public partial class MapView : Control
         _fillMat = new ShaderMaterial { Shader = new Shader { Code = FillShader } };
         _fillMat.SetShaderParameter("parcel_map", parcelTexture);
         _fillMat.SetShaderParameter("parcel_dist", distTexture);
+        _fillMat.SetShaderParameter("dist_texel", _data.Meta.Canvas.X / distTexture.GetWidth());
         _fillMat.SetShaderParameter("owners", ownersTexture);
         _paletteTexture = _data.LoadPaletteTexture();
         _fillMat.SetShaderParameter("palette", _paletteTexture);
@@ -868,6 +876,7 @@ public partial class MapView : Control
                 _lakePixelMat = new ShaderMaterial { Shader = new Shader { Code = LakePixelShader } };
                 _lakePixelMat.SetShaderParameter("water_id", waterIdTex);
                 _lakePixelMat.SetShaderParameter("lake_dist", lakeDistTex);
+                _lakePixelMat.SetShaderParameter("dist_texel", _data.Meta.Canvas.X / lakeDistTex.GetWidth());
                 _lakePixelMat.SetShaderParameter("texel_world", _data.Meta.TexelWorld);
                 _lakePixelMat.SetShaderParameter("zoom", 1.0f);
                 _lakePixels = new Sprite2D
@@ -928,6 +937,7 @@ public partial class MapView : Control
         _borderMat = new ShaderMaterial { Shader = new Shader { Code = BorderShader } };
         _borderMat.SetShaderParameter("parcel_map", parcelTexture);
         _borderMat.SetShaderParameter("parcel_dist", distTexture);
+        _borderMat.SetShaderParameter("dist_texel", _data.Meta.Canvas.X / distTexture.GetWidth());
         _borderMat.SetShaderParameter("owners", ownersTexture);
         _borderMat.SetShaderParameter("palette", _paletteTexture);
         _borderMat.SetShaderParameter("faction_owners", _data.LoadFactionOwnersTexture());
@@ -981,6 +991,7 @@ public partial class MapView : Control
         _factionMat = new ShaderMaterial { Shader = new Shader { Code = FactionBoundaryShader } };
         _factionMat.SetShaderParameter("parcel_map", parcelTexture);
         _factionMat.SetShaderParameter("parcel_dist", distTexture);
+        _factionMat.SetShaderParameter("dist_texel", _data.Meta.Canvas.X / distTexture.GetWidth());
         _factionMat.SetShaderParameter("faction_owners", _data.LoadFactionOwnersTexture());
         _factionMat.SetShaderParameter("owners", ownersTexture);
         _factionMat.SetShaderParameter("water_id", waterTex);
@@ -1002,6 +1013,7 @@ public partial class MapView : Control
         _hlMat = new ShaderMaterial { Shader = new Shader { Code = HighlightShader } };
         _hlMat.SetShaderParameter("parcel_map", parcelTexture);
         _hlMat.SetShaderParameter("parcel_dist", distTexture);
+        _hlMat.SetShaderParameter("dist_texel", _data.Meta.Canvas.X / distTexture.GetWidth());
         _hlMat.SetShaderParameter("owners", ownersTexture);
         _hlMat.SetShaderParameter("faction_owners", _data.LoadFactionOwnersTexture());
         _hlMat.SetShaderParameter("water_id", waterTex);

@@ -269,7 +269,16 @@ public sealed class MapData
 
     public Texture2D LoadDistTexture()
     {
-        var image = DecodePng("res://assets/map/parcel_dist_8192.png.bin");
+        // 优先 4096（显存 1/4），没有再退回 8192；shader 按 dist_texel 解码，两种都能用。
+        Image? image = null;
+        foreach (var rel in new[] { "parcel_dist_4096.png.bin", "parcel_dist_8192.png.bin" })
+        {
+            var path = "res://assets/map/" + rel;
+            if (!Godot.FileAccess.FileExists(path)) continue;
+            image = DecodePng(path);
+            if (image != null) break;
+        }
+        if (image == null) throw new System.IO.FileNotFoundException("缺 parcel_dist_4096/8192.png.bin");
         if (image.GetFormat() != Image.Format.R8) image.Convert(Image.Format.R8);
         var texture = ImageTexture.CreateFromImage(image);
         image.Dispose();
@@ -313,7 +322,10 @@ public sealed class MapData
             image.Dispose();
             return tex;
         }
-        return (Load("water_id_8192.png.bin"), Load("lake_dist_8192.png.bin"));
+        var lakeDist = Load("lake_dist_4096.png.bin") ?? Load("lake_dist_8192.png.bin");
+        // 水号图优先 4096（只用于判"湖/水"，河号不读；2×2 取最大，湖岸最多胀 1 texel）
+        var waterId = Load("water_id_4096.png.bin") ?? Load("water_id_8192.png.bin");
+        return (waterId, lakeDist);
     }
 
     /// <summary>地表类别图（R8：0 平原 / 1 山地 / 2 湖 / 3 海），给纸面颗粒选强度。

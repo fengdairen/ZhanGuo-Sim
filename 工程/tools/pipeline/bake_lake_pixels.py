@@ -64,6 +64,8 @@ def chamfer(seed: np.ndarray, steps: int, max_d_clip: float = 34.0) -> np.ndarra
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--max-d", type=float, default=32.0)
+    ap.add_argument("--width", type=int, default=4096,
+                    help="输出宽度（默认 4096；距离按该宽度的 texel 重新编码。8192 是旧口径）")
     args = ap.parse_args()
     t0 = time.time()
 
@@ -96,7 +98,19 @@ def main() -> int:
     # 整张图会被判成湖面（2026-12-04 踩过：fit 视图整块变蓝）。
     full = np.full((h, w), 255, dtype=np.uint8)
     full[y0:y1, x0:x1] = enc
-    Image.fromarray(full, mode="L").save(ASSETS / "lake_dist_8192.png.bin", format="PNG", optimize=True)
+
+    # 2026-12-05：默认输出 4096（显存 1/4）。先解成世界 px，再按新 texel 重编码。
+    canvas_w = 9101.0
+    ow = args.width
+    oh = round(h * ow / w)
+    if (ow, oh) != (w, h):
+        d_world = (args.max_d * (canvas_w / w)) * (full.astype(np.float32) / 255.0) ** 2
+        d_world = np.asarray(Image.fromarray(d_world, mode="F").resize((ow, oh), Image.BILINEAR))
+        max_dst = args.max_d * (canvas_w / ow)
+        full_out = np.rint(255.0 * np.sqrt(np.minimum(d_world, max_dst) / max_dst)).astype(np.uint8)
+        print(f"lake_dist 降采样 {w}x{h} → {ow}x{oh}（世界 px 重编码）")
+        w, h, full = ow, oh, full_out
+    Image.fromarray(full, mode="L").save(ASSETS / f"lake_dist_{w}.png.bin", format="PNG", optimize=True)
 
     inside = np.abs(signed[crop])
     print(f"编码: v = round(255*sqrt(min(d,{args.max_d:g})/{args.max_d:g}))  "

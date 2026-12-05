@@ -1025,6 +1025,13 @@ public partial class MapView : Control
         // 河流必须在边界**之后**挂：边界是完整的一层（河沿线也不许挖洞），
         // 河流只是盖在它上面的新图层。之前靠 shader 把水体像素 discard 掉，
         // 一关河流就露出缺口 —— 地块边界不该因为水系而变形。
+        // 选中色带挂在河流**之前**：色带现在会沿河走，画在河上面会把蓝色染绿
+        if (_data.LandChains.Count > 0)
+        {
+            _hlBand = new MapHighlightLayer();
+            _world.AddChild(_hlBand);
+        }
+
         _riverLayer = new MapRiverLayer { Data = _data };
         _riverLayer.Visible = ShowRiversOnStart;
         _world.AddChild(_riverLayer);
@@ -1073,13 +1080,6 @@ public partial class MapView : Control
             Visible = false,
         };
         _world.AddChild(_hlOutline);
-
-        // 选中色带（折线网格版）：和线网络共用几何，放大不出台阶
-        if (_data.LandChains.Count > 0)
-        {
-            _hlBand = new MapHighlightLayer();
-            _world.AddChild(_hlBand);
-        }
 
         // 海岸线：像素驱动（coast_dist），压在国界之上
         _coastLayer = new MapCoastLayer { Data = _data };

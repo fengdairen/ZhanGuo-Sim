@@ -224,7 +224,7 @@ def main() -> int:
     is_water = (wid >= 1) & ~sea
     klass = np.where(sea, -1, np.where(is_lake, -2, np.where(is_water, -3, ids.astype(np.int32))))
 
-    edges = {"land": [], "coast": [], "lake": []}
+    edges = {"land": [], "coast": [], "lake": [], "river": []}
 
     def add(kind, v0, v1):
         edges[kind].append((v0, v1))
@@ -243,6 +243,11 @@ def main() -> int:
             add("coast", (x + 1, y), (x + 1, y + 1))
         elif a == -2 or b == -2:
             add("lake", (x + 1, y), (x + 1, y + 1))
+        else:
+            # 河道像素本身带地块号（36/42 这种）；两侧地块号不同才是以河为界
+            pa, pb = int(ids[y, x]), int(ids[y, x + 1])
+            if pa > 0 and pb > 0 and pa != pb:
+                add("river", (x + 1, y), (x + 1, y + 1))
     # 水平边
     l, r = klass[:-1, :], klass[1:, :]
     land_l, land_r = l >= 0, r >= 0
@@ -257,6 +262,10 @@ def main() -> int:
             add("coast", (x, y + 1), (x + 1, y + 1))
         elif a == -2 or b == -2:
             add("lake", (x, y + 1), (x + 1, y + 1))
+        else:
+            pa, pb = int(ids[y, x]), int(ids[y + 1, x])
+            if pa > 0 and pb > 0 and pa != pb:
+                add("river", (x, y + 1), (x + 1, y + 1))
 
     print("edges: " + "  ".join(f"{k}={len(v)}" for k, v in edges.items()) + f"  {time.time()-t0:.1f}s")
 
